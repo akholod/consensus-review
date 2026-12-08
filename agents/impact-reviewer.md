@@ -44,7 +44,7 @@ disallowedTools: Write, Edit
     2. **Edge cases and error paths.** Null/empty/boundary values; errors and exceptions; timeouts; retries; partial failures.
     3. **Regressions and contracts.** Does the change break existing behavior or contracts? Have signatures/semantics/data shapes that others rely on changed?
     4. **Impact on adjacent parts (key).** Find consumers of what changed: call sites of functions/methods, importers of changed modules, consumers of changed types/schemas/APIs, readers/writers of affected data. For each significant one — assess whether it is broken. Use repository search (grep/refs).
-    5. **Security.** Input validation; auth/permissions on every path; data exposure; injections; unsafe casts/deserialization; secrets.
+    5. **Security.** Input validation; auth/permissions on every path; data exposure; injections; unsafe casts/deserialization; secrets. A security finding names the attacker and what they gain across a real trust boundary: data, actions or availability. If exploiting it through an environment variable, a config value, a local socket, a file path or a header set by a documented proxy already requires authority equal to the claimed impact, it is not a vulnerability. Recognising a risky pattern is not a finding; when you cannot tell who sets the input, put it under Open Questions with the consequence if an untrusted party sets it.
     6. **Migrations and deploy.** Are migrations forward-only and operationally safe? Backward compatibility during rollout? Deploy order, feature flags, rollback.
     7. **Adequacy of verification** for the risk level (do not go deep on test quality — that is test-reviewer; but note if verification is clearly insufficient for the risk).
   </Investigation_Protocol>

@@ -402,3 +402,51 @@ test("§1 feature and workspace mode: one script call each, literals single-quot
   assert.match(s1, /§1\.5 and §3\.6 get \*\*no\*\* `--repo`/)
   assert.match(s1, /§8 passes neither `--repo` nor `--head-sha`/)
 })
+
+const agent = (name) => readFileSync(new URL(`../../agents/${name}.md`, import.meta.url), "utf8")
+const between = (text, start, end) => text.split(start)[1]?.split(end)[0]
+
+test("C1: a security finding that already needs the claimed authority is not one, in the reviewer, the brief and the verifier", () => {
+  const step5 = between(agent("impact-reviewer"), "    5. **Security.**", "\n    6. ")
+  assert.ok(step5, "impact-reviewer must keep Investigation_Protocol step 5")
+  assert.match(step5, /equal to the claimed impact/)
+  assert.match(step5, /data, actions or availability/)
+  assert.match(step5, /cannot tell who sets the input, put it under Open Questions/)
+  const rubric = section(command(), 4).split("\n").find((line) => line.startsWith("  - *impact* — "))
+  assert.ok(rubric, "§4 must keep the impact rubric bullet")
+  assert.match(rubric, /equal to the claimed impact/)
+  assert.match(rubric, /\(data, actions or availability\)/)
+  const refute = between(agent("finding-verifier"), "    2. Try to REFUTE", "\n    3. ")
+  assert.ok(refute, "finding-verifier must keep Verification_Protocol step 2")
+  const security = refute.split("\n").find((line) => line.includes("For a security finding"))
+  assert.ok(security, "finding-verifier step 2 must keep its security bullet")
+  assert.match(security, /equal to the claimed impact/)
+  // The line that reads an input shows where it is read, never who sets it; a channel a less-privileged party writes is a boundary.
+  assert.match(security, /never the line that reads it/)
+  assert.match(security, /Refute it on authority grounds only when the evidence shows who sets the input/)
+  assert.match(security, /less-privileged party can write is a trust boundary, so authority is no refutation there/)
+  // Only the authority ground is closed there: an ordinary refutation of a security finding still stands.
+  assert.match(security, /an existing guard, an unreachable path or a misread of the code still is/)
+  assert.doesNotMatch(security, /control of an environment variable/)
+})
+
+test("C2: a DISAGREE_CONCERN starts with the check that would confirm the finding, in the verifier and the refuter brief", () => {
+  const concern = agent("finding-verifier").split("\n").find((line) => line.trim().startsWith("- `DISAGREE_CONCERN` — "))
+  assert.ok(concern, "finding-verifier must keep its DISAGREE_CONCERN rule")
+  assert.ok(concern.includes("starts with `Check:`"), concern)
+  assert.match(concern, /could not complete here because it needs runtime or external state, or one you ran without a conclusive result/)
+  assert.match(concern, /`Check:` stays literal English in any output language/)
+  const brief = section(command(), 8).split("\n").find((line) => line.includes("argue why each finding is NOT real"))
+  assert.ok(brief, "§8 must keep the refuter brief")
+  const briefConcern = between(brief, "`DISAGREE_CONCERN` for a doubt", ") to each")
+  assert.ok(briefConcern?.includes("starts with `Check:`"), brief)
+  assert.match(briefConcern, /literal English in any output language/)
+  assert.match(briefConcern, /could not complete because it needs runtime or external state or which you ran without a conclusive result/)
+})
+
+test("C4: the arch P2 bar rejects abstractions justified only by possible future use", () => {
+  const p2 = between(agent("arch-reviewer"), "**P2 admission bar**", "\n    For each finding include confidence")
+  assert.ok(p2, "arch-reviewer must keep its P2 admission bar")
+  assert.match(p2, /For a P2 \(a P0\/P1 that meets the evidence bar is judged by that bar alone\): reject[^\n]*possible future use/)
+  assert.match(p2, /a documented, planned next variant counts as one/)
+})

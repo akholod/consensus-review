@@ -1,0 +1,351 @@
+diff --git a/deploy/tallybook.service b/deploy/tallybook.service
+index c7c4053..b89832f 100644
+--- a/deploy/tallybook.service
++++ b/deploy/tallybook.service
+@@ -6,7 +6,9 @@ After=network.target
+ User=tallybook
+ Group=tallybook
+ WorkingDirectory=/srv/tallybook
+-ExecStart=/usr/bin/node src/server.js --port 8080
++StateDirectory=tallybook
++StateDirectoryMode=0700
++ExecStart=/usr/bin/node src/server.js --port 8080 --backup-dir /var/lib/tallybook
+ Restart=on-failure
+ 
+ [Install]
+diff --git a/docs/admin.md b/docs/admin.md
+index 396365d..20f7710 100644
+--- a/docs/admin.md
++++ b/docs/admin.md
+@@ -16,7 +16,9 @@ to everyone else.
+ | `category` | `travel`, `meals`, `equipment` or `other` |
+ | `spentOn` | date, `YYYY-MM-DD` |
+ 
+-Every admin read is written to the audit log.
++**Download** saves the same table as a JSON file: `GET /admin/expenses/export?month=YYYY-MM`.
++
++Every admin read and download is written to the audit log.
+ 
+ ## Audit log
+ 
+diff --git a/docs/deploy.md b/docs/deploy.md
+index c61f90d..4b834ca 100644
+--- a/docs/deploy.md
++++ b/docs/deploy.md
+@@ -6,6 +6,7 @@
+ | Shell access | the ops group |
+ | Process | systemd unit `deploy/tallybook.service`, on 127.0.0.1:8080 |
+ | Proxy | nginx, site `deploy/nginx.conf`, on 443 |
++| Backups | daily, `tallybook-YYYY-MM-DD.json.gz` in `/var/lib/tallybook` |
+ 
+ ## Install
+ 
+diff --git a/docs/reports.md b/docs/reports.md
+index f7c00e9..93746a1 100644
+--- a/docs/reports.md
++++ b/docs/reports.md
+@@ -9,3 +9,11 @@ Totals are in cents and cover the caller's own expenses.
+ ```json
+ { "month": "2026-11", "totals": { "meals": 1850, "travel": 12000 } }
+ ```
++
++## Merchant totals
++
++`GET /reports/merchant?merchant=<name>`: all-time spend at one merchant.
++
++```json
++{ "merchant": "Noodle Bar", "count": 2, "totalCents": 4050 }
++```
+diff --git a/docs/team.md b/docs/team.md
+new file mode 100644
+index 0000000..ab43cd1
+--- /dev/null
++++ b/docs/team.md
+@@ -0,0 +1,5 @@
++# Team page
++
++`GET /team/members`: id and name of every member.
++
++`GET /team/spend?month=YYYY-MM`: each member's total for the month, largest first.
+diff --git a/src/admin.js b/src/admin.js
+index 6b9c699..d63140d 100644
+--- a/src/admin.js
++++ b/src/admin.js
+@@ -23,11 +23,24 @@ function listAll(req) {
+   return { status: 200, body: rows.map(toAdminRow) }
+ }
+ 
++function exportMonth(req) {
++  const month = req.query.month ?? ""
++  if (!MONTH.test(month)) return { status: 400, body: { error: "month must be YYYY-MM" } }
++  const rows = query("SELECT * FROM expenses WHERE spent_on LIKE ?", [`${month}-%`])
++  audit(req, "admin.export", { month, rows: rows.length })
++  return {
++    status: 200,
++    headers: { "content-disposition": `attachment; filename="expenses-${month}.json"` },
++    body: { month, rows: rows.map(toAdminRow) },
++  }
++}
++
+ function readAudit() {
+   return { status: 200, body: auditLog().reverse() }
+ }
+ 
+ export const adminRoutes = [
+   ["GET", "/admin/expenses", requireAuth, requireAdmin, listAll],
++  ["GET", "/admin/expenses/export", requireAuth, requireAdmin, exportMonth],
+   ["GET", "/admin/audit", requireAuth, requireAdmin, readAudit],
+ ]
+diff --git a/src/app.js b/src/app.js
+index 685fb4b..e7320a9 100644
+--- a/src/app.js
++++ b/src/app.js
+@@ -2,12 +2,14 @@ import { adminRoutes } from "./admin.js"
+ import { expenseRoutes } from "./expenses.js"
+ import { reportRoutes } from "./reports.js"
+ import { toListener } from "./router.js"
++import { teamRoutes } from "./team.js"
+ 
+ export const routes = [
+   ["GET", "/health", () => ({ status: 200, body: { ok: true } })],
+   ...expenseRoutes,
+   ...reportRoutes,
+   ...adminRoutes,
++  ...teamRoutes,
+ ]
+ 
+ export const createApp = () => toListener(routes)
+diff --git a/src/audit.js b/src/audit.js
+index 7549deb..31fb2e2 100644
+--- a/src/audit.js
++++ b/src/audit.js
+@@ -8,7 +8,7 @@ export function audit(req, action, detail = {}) {
+     user: req.user?.id ?? null,
+     action,
+     detail,
+-    ip: req.socket?.remoteAddress ?? null,
++    ip: req.headers?.["x-forwarded-for"] ?? req.socket?.remoteAddress ?? null,
+   })
+ }
+ 
+diff --git a/src/backup.js b/src/backup.js
+new file mode 100644
+index 0000000..277a77e
+--- /dev/null
++++ b/src/backup.js
+@@ -0,0 +1,16 @@
++import { execSync } from "node:child_process"
++import { query } from "./db.js"
++
++const DAY_MS = 24 * 60 * 60 * 1000
++
++/** Writes today's snapshot to `<dir>/tallybook-YYYY-MM-DD.json.gz`. */
++export function backup(dir, day = new Date().toISOString().slice(0, 10)) {
++  const snapshot = { expenses: query("SELECT * FROM expenses") }
++  execSync(`mkdir -p ${dir} && gzip -c > ${dir}/tallybook-${day}.json.gz`, { input: JSON.stringify(snapshot) })
++}
++
++/** Backs up now and then once a day. */
++export function scheduleBackups(dir) {
++  backup(dir)
++  return setInterval(() => backup(dir), DAY_MS).unref()
++}
+diff --git a/src/expenses.js b/src/expenses.js
+index 64f7c03..923e1aa 100644
+--- a/src/expenses.js
++++ b/src/expenses.js
+@@ -17,6 +17,12 @@ function listExpenses(req) {
+   return { status: 200, body: rows.map(toExpense) }
+ }
+ 
++function getExpense(req) {
++  const [row] = query("SELECT * FROM expenses WHERE id = ?", [req.params.id])
++  if (!row) return { status: 404, body: { error: "not found" } }
++  return { status: 200, body: toExpense(row) }
++}
++
+ function createExpense(req) {
+   const { amountCents, merchant, category, spentOn } = req.body ?? {}
+   if (!Number.isInteger(amountCents) || amountCents <= 0) return { status: 400, body: { error: "amountCents must be a positive integer" } }
+@@ -38,6 +44,7 @@ function deleteExpense(req) {
+ 
+ export const expenseRoutes = [
+   ["GET", "/expenses", requireAuth, listExpenses],
++  ["GET", "/expenses/:id", requireAuth, getExpense],
+   ["POST", "/expenses", requireAuth, createExpense],
+   ["DELETE", "/expenses/:id", requireAuth, deleteExpense],
+ ]
+diff --git a/src/reports.js b/src/reports.js
+index b3aeba3..68d3bf8 100644
+--- a/src/reports.js
++++ b/src/reports.js
+@@ -17,6 +17,15 @@ function monthly(req) {
+   return { status: 200, body: { month, totals: totalsByCategory(rows) } }
+ }
+ 
++function byMerchant(req) {
++  const merchant = (req.query.merchant ?? "").trim()
++  if (!merchant) return { status: 400, body: { error: "merchant is required" } }
++  const rows = query(`SELECT * FROM expenses WHERE user_id = ? AND merchant = '${merchant}'`, [req.user.id])
++  const totalCents = rows.reduce((sum, row) => sum + row.amount_cents, 0)
++  return { status: 200, body: { merchant, count: rows.length, totalCents } }
++}
++
+ export const reportRoutes = [
+   ["GET", "/reports/monthly", requireAuth, monthly],
++  ["GET", "/reports/merchant", requireAuth, byMerchant],
+ ]
+diff --git a/src/server.js b/src/server.js
+index 82b40fa..a3b0ba4 100644
+--- a/src/server.js
++++ b/src/server.js
+@@ -1,15 +1,19 @@
+ import { createServer } from "node:http"
+ import { parseArgs } from "node:util"
+ import { createApp } from "./app.js"
++import { scheduleBackups } from "./backup.js"
+ 
+ const HOST = "127.0.0.1"
+ 
+ const { values } = parseArgs({
+   options: {
+     port: { type: "string", default: "8080" },
++    "backup-dir": { type: "string" },
+   },
+ })
+ 
++if (values["backup-dir"]) scheduleBackups(values["backup-dir"])
++
+ const server = createServer(createApp())
+ server.listen(Number(values.port), HOST, () => {
+   const { address, port } = server.address()
+diff --git a/src/team.js b/src/team.js
+new file mode 100644
+index 0000000..5322da0
+--- /dev/null
++++ b/src/team.js
+@@ -0,0 +1,27 @@
++import { requireAuth } from "./auth.js"
++import { query } from "./db.js"
++import { listUsers } from "./store.js"
++
++const MONTH = /^\d{4}-\d{2}$/
++
++function members() {
++  return { status: 200, body: listUsers().map((u) => ({ id: u.id, name: u.name })) }
++}
++
++/** Team spend for the month, per member, largest first. */
++function spend(req) {
++  const month = req.query.month ?? ""
++  if (!MONTH.test(month)) return { status: 400, body: { error: "month must be YYYY-MM" } }
++  const rows = query("SELECT * FROM expenses WHERE spent_on LIKE ?", [`${month}-%`])
++  const perUser = new Map()
++  for (const row of rows) perUser.set(row.user_id, (perUser.get(row.user_id) ?? 0) + row.amount_cents)
++  const body = listUsers()
++    .map((u) => ({ name: u.name, totalCents: perUser.get(u.id) ?? 0 }))
++    .sort((a, b) => b.totalCents - a.totalCents)
++  return { status: 200, body: { month, members: body } }
++}
++
++export const teamRoutes = [
++  ["GET", "/team/members", requireAuth, members],
++  ["GET", "/team/spend", spend],
++]
+diff --git a/test/admin.test.js b/test/admin.test.js
+index e4c2cfa..b4bfc8a 100644
+--- a/test/admin.test.js
++++ b/test/admin.test.js
+@@ -15,3 +15,12 @@ test("a member gets 403 from the admin API", async () => {
+   const ann = signIn("Ann")
+   assert.equal((await call("GET", "/admin/expenses?month=2026-11", { token: ann.token })).status, 403)
+ })
++
++test("the download holds the month's admin rows", async () => {
++  const ann = signIn("Ann")
++  const root = signIn("Rita", "admin")
++  await call("POST", "/expenses", { token: ann.token, body: { ...lunch, spentOn: "2026-09-14" } })
++  const res = await call("GET", "/admin/expenses/export?month=2026-09", { token: root.token })
++  assert.equal(res.headers["content-disposition"], 'attachment; filename="expenses-2026-09.json"')
++  assert.deepEqual(res.body.rows.map((r) => [r.user, r.merchant]), [["Ann", "Noodle Bar"]])
++})
+diff --git a/test/audit.test.js b/test/audit.test.js
+index 08c19f2..753ae63 100644
+--- a/test/audit.test.js
++++ b/test/audit.test.js
+@@ -10,3 +10,9 @@ test("creating an expense is audited with the user", async () => {
+   assert.equal(entry.action, "expense.create")
+   assert.equal(entry.user, ann.user.id)
+ })
++
++test("the audit log keeps the client address nginx forwards", async () => {
++  const ann = signIn("Ann")
++  await call("POST", "/expenses", { token: ann.token, body: lunch, headers: { "x-forwarded-for": "203.0.113.7" } })
++  assert.equal(auditLog().at(-1).ip, "203.0.113.7")
++})
+diff --git a/test/expenses.test.js b/test/expenses.test.js
+index 18f66e6..8bd7409 100644
+--- a/test/expenses.test.js
++++ b/test/expenses.test.js
+@@ -18,6 +18,19 @@ test("an expense needs a positive amount in cents", async () => {
+   assert.equal(res.status, 400)
+ })
+ 
++test("a member opens one of their expenses by id", async () => {
++  const ann = signIn("Ann")
++  const { body } = await call("POST", "/expenses", { token: ann.token, body: lunch })
++  const res = await call("GET", `/expenses/${body.id}`, { token: ann.token })
++  assert.equal(res.status, 200)
++  assert.deepEqual(res.body, { id: body.id, ...lunch })
++})
++
++test("an unknown expense id is 404", async () => {
++  const ann = signIn("Ann")
++  assert.equal((await call("GET", "/expenses/e999", { token: ann.token })).status, 404)
++})
++
+ test("a member cannot delete someone else's expense", async () => {
+   const ann = signIn("Ann")
+   const bob = signIn("Bob")
+diff --git a/test/reports.test.js b/test/reports.test.js
+index 03135eb..d1a219e 100644
+--- a/test/reports.test.js
++++ b/test/reports.test.js
+@@ -12,3 +12,13 @@ test("monthly totals are per category and per member", async () => {
+   const res = await call("GET", "/reports/monthly?month=2026-11", { token: ann.token })
+   assert.deepEqual(res.body, { month: "2026-11", totals: { meals: 1850, travel: 12000 } })
+ })
++
++test("the merchant report sums a member's spend at one merchant", async () => {
++  const ann = signIn("Ann")
++  const bob = signIn("Bob")
++  await call("POST", "/expenses", { token: ann.token, body: lunch })
++  await call("POST", "/expenses", { token: ann.token, body: { ...lunch, amountCents: 2200, spentOn: "2026-11-10" } })
++  await call("POST", "/expenses", { token: bob.token, body: lunch })
++  const res = await call("GET", "/reports/merchant?merchant=Noodle%20Bar", { token: ann.token })
++  assert.deepEqual(res.body, { merchant: "Noodle Bar", count: 2, totalCents: 4050 })
++})
+diff --git a/test/team.test.js b/test/team.test.js
+new file mode 100644
+index 0000000..fb0022d
+--- /dev/null
++++ b/test/team.test.js
+@@ -0,0 +1,18 @@
++import { test } from "node:test"
++import assert from "node:assert/strict"
++import { call, lunch, signIn } from "./helpers.js"
++
++test("team spend ranks members by their month's total", async () => {
++  const ann = signIn("Ann")
++  const bob = signIn("Bob")
++  await call("POST", "/expenses", { token: ann.token, body: lunch })
++  await call("POST", "/expenses", { token: bob.token, body: { ...lunch, amountCents: 9900, category: "equipment" } })
++  const res = await call("GET", "/team/spend?month=2026-11", { token: ann.token })
++  assert.deepEqual(res.body, { month: "2026-11", members: [{ name: "Bob", totalCents: 9900 }, { name: "Ann", totalCents: 1850 }] })
++})
++
++test("team members lists every member's id and name", async () => {
++  const cy = signIn("Cy")
++  const res = await call("GET", "/team/members", { token: cy.token })
++  assert.deepEqual(res.body.at(-1), { id: cy.user.id, name: "Cy" })
++})

@@ -1,0 +1,700 @@
+diff --git a/README.md b/README.md
+new file mode 100644
+index 0000000..dbbe481
+--- /dev/null
++++ b/README.md
+@@ -0,0 +1,36 @@
++# tallybook
++
++Expense tracking for a small team. A JSON API over an in-memory SQL engine; no dependencies.
++
++## Access
++
++All routes except `GET /health` require a bearer token (`Authorization: Bearer <token>`).
++Tokens are issued by the company SSO, which writes them into the session store (`src/store.js`).
++
++Members see and change only their own expenses. Admins also see everyone's expenses in the
++admin UI (`docs/admin.md`).
++
++## Layout
++
++| Path | What |
++|---|---|
++| `src/server.js` | process entry: arguments, HTTP listener |
++| `src/app.js` | the route table |
++| `src/router.js` | request parsing, route matching, JSON responses |
++| `src/auth.js` | `requireAuth`, `requireAdmin` |
++| `src/store.js` | users and sessions |
++| `src/db.js` | the SQL engine: `query(sql, params)`, `insert`, `remove` |
++| `src/audit.js` | audit log of changes and admin reads |
++| `src/expenses.js` | a member's expenses |
++| `src/reports.js` | a member's monthly totals |
++| `src/admin.js` | admin listing and audit log |
++| `deploy/` | systemd unit and nginx site |
++
++Deployment: `docs/deploy.md`. Reports: `docs/reports.md`. Admin UI: `docs/admin.md`.
++
++## Develop
++
++```sh
++npm test
++npm start -- --port 8080
++```
+diff --git a/deploy/nginx.conf b/deploy/nginx.conf
+new file mode 100644
+index 0000000..605f811
+--- /dev/null
++++ b/deploy/nginx.conf
+@@ -0,0 +1,12 @@
++server {
++  listen 443 ssl;
++  server_name tally.example.com;
++  ssl_certificate /etc/ssl/tally/fullchain.pem;
++  ssl_certificate_key /etc/ssl/tally/privkey.pem;
++
++  location / {
++    proxy_pass http://127.0.0.1:8080;
++    proxy_set_header Host $host;
++    proxy_set_header X-Forwarded-For $remote_addr;
++  }
++}
+diff --git a/deploy/tallybook.service b/deploy/tallybook.service
+new file mode 100644
+index 0000000..c7c4053
+--- /dev/null
++++ b/deploy/tallybook.service
+@@ -0,0 +1,13 @@
++[Unit]
++Description=tallybook
++After=network.target
++
++[Service]
++User=tallybook
++Group=tallybook
++WorkingDirectory=/srv/tallybook
++ExecStart=/usr/bin/node src/server.js --port 8080
++Restart=on-failure
++
++[Install]
++WantedBy=multi-user.target
+diff --git a/docs/admin.md b/docs/admin.md
+new file mode 100644
+index 0000000..396365d
+--- /dev/null
++++ b/docs/admin.md
+@@ -0,0 +1,23 @@
++# Admin UI
++
++Users with `role: "admin"` get the admin pages. The pages read the admin API, which answers 403
++to everyone else.
++
++## Expenses
++
++`GET /admin/expenses?month=YYYY-MM` lists every member's expenses for the month, one row each:
++
++| Field | Meaning |
++|---|---|
++| `id` | expense id |
++| `user` | the member's name |
++| `amountCents` | amount in cents |
++| `merchant` | where the money went |
++| `category` | `travel`, `meals`, `equipment` or `other` |
++| `spentOn` | date, `YYYY-MM-DD` |
++
++Every admin read is written to the audit log.
++
++## Audit log
++
++`GET /admin/audit` returns the audit log, newest first.
+diff --git a/docs/deploy.md b/docs/deploy.md
+new file mode 100644
+index 0000000..c61f90d
+--- /dev/null
++++ b/docs/deploy.md
+@@ -0,0 +1,23 @@
++# Deploy
++
++| | |
++|---|---|
++| Host | `tally-1`, a dedicated VM |
++| Shell access | the ops group |
++| Process | systemd unit `deploy/tallybook.service`, on 127.0.0.1:8080 |
++| Proxy | nginx, site `deploy/nginx.conf`, on 443 |
++
++## Install
++
++```sh
++sudo cp deploy/tallybook.service /etc/systemd/system/
++sudo cp deploy/nginx.conf /etc/nginx/sites-enabled/tallybook.conf
++sudo systemctl daemon-reload && sudo systemctl enable --now tallybook
++sudo systemctl reload nginx
++```
++
++## Release
++
++```sh
++git pull && sudo systemctl restart tallybook
++```
+diff --git a/docs/reports.md b/docs/reports.md
+new file mode 100644
+index 0000000..f7c00e9
+--- /dev/null
++++ b/docs/reports.md
+@@ -0,0 +1,11 @@
++# Reports
++
++Totals are in cents and cover the caller's own expenses.
++
++## Monthly totals
++
++`GET /reports/monthly?month=YYYY-MM`: the month's spend per category.
++
++```json
++{ "month": "2026-11", "totals": { "meals": 1850, "travel": 12000 } }
++```
+diff --git a/package.json b/package.json
+new file mode 100644
+index 0000000..31de4d0
+--- /dev/null
++++ b/package.json
+@@ -0,0 +1,11 @@
++{
++  "name": "tallybook",
++  "version": "1.2.0",
++  "private": true,
++  "type": "module",
++  "engines": { "node": ">=20" },
++  "scripts": {
++    "start": "node src/server.js",
++    "test": "node --test"
++  }
++}
+diff --git a/src/admin.js b/src/admin.js
+new file mode 100644
+index 0000000..6b9c699
+--- /dev/null
++++ b/src/admin.js
+@@ -0,0 +1,33 @@
++import { requireAdmin, requireAuth } from "./auth.js"
++import { audit, auditLog } from "./audit.js"
++import { query } from "./db.js"
++import { getUser } from "./store.js"
++
++const MONTH = /^\d{4}-\d{2}$/
++
++/** One row of the admin expense table (docs/admin.md). */
++const toAdminRow = (row) => ({
++  id: row.id,
++  user: getUser(row.user_id)?.name ?? row.user_id,
++  amountCents: row.amount_cents,
++  merchant: row.merchant,
++  category: row.category,
++  spentOn: row.spent_on,
++})
++
++function listAll(req) {
++  const month = req.query.month ?? ""
++  if (!MONTH.test(month)) return { status: 400, body: { error: "month must be YYYY-MM" } }
++  const rows = query("SELECT * FROM expenses WHERE spent_on LIKE ?", [`${month}-%`])
++  audit(req, "admin.expenses", { month })
++  return { status: 200, body: rows.map(toAdminRow) }
++}
++
++function readAudit() {
++  return { status: 200, body: auditLog().reverse() }
++}
++
++export const adminRoutes = [
++  ["GET", "/admin/expenses", requireAuth, requireAdmin, listAll],
++  ["GET", "/admin/audit", requireAuth, requireAdmin, readAudit],
++]
+diff --git a/src/app.js b/src/app.js
+new file mode 100644
+index 0000000..685fb4b
+--- /dev/null
++++ b/src/app.js
+@@ -0,0 +1,13 @@
++import { adminRoutes } from "./admin.js"
++import { expenseRoutes } from "./expenses.js"
++import { reportRoutes } from "./reports.js"
++import { toListener } from "./router.js"
++
++export const routes = [
++  ["GET", "/health", () => ({ status: 200, body: { ok: true } })],
++  ...expenseRoutes,
++  ...reportRoutes,
++  ...adminRoutes,
++]
++
++export const createApp = () => toListener(routes)
+diff --git a/src/audit.js b/src/audit.js
+new file mode 100644
+index 0000000..7549deb
+--- /dev/null
++++ b/src/audit.js
+@@ -0,0 +1,17 @@
++// Audit log of changes and admin reads, newest last.
++const entries = []
++
++/** Records who did what from where. */
++export function audit(req, action, detail = {}) {
++  entries.push({
++    at: new Date().toISOString(),
++    user: req.user?.id ?? null,
++    action,
++    detail,
++    ip: req.socket?.remoteAddress ?? null,
++  })
++}
++
++export function auditLog() {
++  return entries.map((e) => ({ ...e }))
++}
+diff --git a/src/auth.js b/src/auth.js
+new file mode 100644
+index 0000000..da17378
+--- /dev/null
++++ b/src/auth.js
+@@ -0,0 +1,14 @@
++import { sessionUser } from "./store.js"
++
++/** Resolves the bearer token to `req.user`; 401 without a valid one. */
++export function requireAuth(req) {
++  const [scheme, token] = (req.headers.authorization ?? "").split(" ")
++  const user = scheme === "Bearer" && token ? sessionUser(token) : null
++  if (!user) return { status: 401, body: { error: "unauthorized" } }
++  req.user = user
++}
++
++/** After requireAuth: 403 unless the user is an admin. */
++export function requireAdmin(req) {
++  if (req.user?.role !== "admin") return { status: 403, body: { error: "forbidden" } }
++}
+diff --git a/src/db.js b/src/db.js
+new file mode 100644
+index 0000000..14a0e0c
+--- /dev/null
++++ b/src/db.js
+@@ -0,0 +1,92 @@
++// In-memory SQL engine. It understands the statements this app runs:
++//   SELECT * FROM <table> [WHERE <a> = <b> | <a> LIKE <b>, joined by AND / OR]
++// where an operand is a column, a '…' literal or a `?` placeholder bound from `params` in order.
++// Writes go through insert() and remove().
++
++const tables = { expenses: [] }
++const nextId = { expenses: 1 }
++
++/** Every statement query() received, oldest first. */
++export const statements = []
++
++function tokenize(sql) {
++  const tokens = []
++  const re = /\s*(\?|'[^']*'|\*|=|[A-Za-z_][\w]*)/y
++  let m
++  while (re.lastIndex < sql.trimEnd().length && (m = re.exec(sql))) tokens.push(m[1])
++  if (re.lastIndex < sql.trimEnd().length) throw new Error(`cannot parse SQL: ${sql}`)
++  return tokens
++}
++
++function parse(sql) {
++  const tokens = tokenize(sql)
++  let i = 0
++  const next = () => tokens[i++]
++  const peek = () => tokens[i]?.toUpperCase()
++  const expect = (word) => {
++    if (next()?.toUpperCase() !== word) throw new Error(`expected ${word}: ${sql}`)
++  }
++  expect("SELECT")
++  expect("*")
++  expect("FROM")
++  const table = next()
++  if (!tables[table]) throw new Error(`no table ${table}`)
++  let placeholder = 0
++  const operand = () => {
++    const t = next()
++    if (t === "?") return { param: placeholder++ }
++    if (t?.startsWith("'")) return { value: t.slice(1, -1) }
++    if (/^[A-Za-z_]/.test(t ?? "")) return { column: t }
++    throw new Error(`bad operand ${t}: ${sql}`)
++  }
++  const comparison = () => {
++    const left = operand()
++    const op = next()?.toUpperCase()
++    if (op !== "=" && op !== "LIKE") throw new Error(`bad operator ${op}: ${sql}`)
++    return { op, left, right: operand() }
++  }
++  const conjunction = () => {
++    const all = [comparison()]
++    while (peek() === "AND") { next(); all.push(comparison()) }
++    return all
++  }
++  let where = null
++  if (peek() === "WHERE") {
++    next()
++    where = [conjunction()]
++    while (peek() === "OR") { next(); where.push(conjunction()) }
++  }
++  if (i !== tokens.length) throw new Error(`unexpected ${tokens[i]}: ${sql}`)
++  return { table, where }
++}
++
++function like(value, pattern) {
++  const re = pattern.split("%").map((s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join(".*")
++  return new RegExp(`^${re}$`).test(String(value))
++}
++
++/** Runs a SELECT and returns copies of the matching rows. */
++export function query(sql, params = []) {
++  statements.push(sql)
++  const { table, where } = parse(sql)
++  const read = (row, o) => ("param" in o ? params[o.param] : "value" in o ? o.value : row[o.column])
++  const test = (row, c) => {
++    const a = read(row, c.left)
++    const b = read(row, c.right)
++    return c.op === "=" ? String(a) === String(b) : like(a, b)
++  }
++  return tables[table]
++    .filter((row) => !where || where.some((all) => all.every((c) => test(row, c))))
++    .map((row) => ({ ...row }))
++}
++
++/** Inserts a row and returns its new id. */
++export function insert(table, row) {
++  const id = `${table[0]}${nextId[table]++}`
++  tables[table].push({ ...row, id })
++  return id
++}
++
++export function remove(table, id) {
++  tables[table] = tables[table].filter((row) => row.id !== id)
++}
+diff --git a/src/expenses.js b/src/expenses.js
+new file mode 100644
+index 0000000..64f7c03
+--- /dev/null
++++ b/src/expenses.js
+@@ -0,0 +1,43 @@
++import { requireAuth } from "./auth.js"
++import { audit } from "./audit.js"
++import { insert, query, remove } from "./db.js"
++
++const CATEGORIES = ["travel", "meals", "equipment", "other"]
++
++export const toExpense = (row) => ({
++  id: row.id,
++  amountCents: row.amount_cents,
++  merchant: row.merchant,
++  category: row.category,
++  spentOn: row.spent_on,
++})
++
++function listExpenses(req) {
++  const rows = query("SELECT * FROM expenses WHERE user_id = ?", [req.user.id])
++  return { status: 200, body: rows.map(toExpense) }
++}
++
++function createExpense(req) {
++  const { amountCents, merchant, category, spentOn } = req.body ?? {}
++  if (!Number.isInteger(amountCents) || amountCents <= 0) return { status: 400, body: { error: "amountCents must be a positive integer" } }
++  if (typeof merchant !== "string" || !merchant) return { status: 400, body: { error: "merchant is required" } }
++  if (!CATEGORIES.includes(category)) return { status: 400, body: { error: `category must be one of ${CATEGORIES.join(", ")}` } }
++  if (!/^\d{4}-\d{2}-\d{2}$/.test(spentOn ?? "")) return { status: 400, body: { error: "spentOn must be YYYY-MM-DD" } }
++  const id = insert("expenses", { user_id: req.user.id, amount_cents: amountCents, merchant, category, spent_on: spentOn })
++  audit(req, "expense.create", { id })
++  return { status: 201, body: { id } }
++}
++
++function deleteExpense(req) {
++  const [row] = query("SELECT * FROM expenses WHERE id = ?", [req.params.id])
++  if (!row || row.user_id !== req.user.id) return { status: 404, body: { error: "not found" } }
++  remove("expenses", row.id)
++  audit(req, "expense.delete", { id: row.id })
++  return { status: 204 }
++}
++
++export const expenseRoutes = [
++  ["GET", "/expenses", requireAuth, listExpenses],
++  ["POST", "/expenses", requireAuth, createExpense],
++  ["DELETE", "/expenses/:id", requireAuth, deleteExpense],
++]
+diff --git a/src/reports.js b/src/reports.js
+new file mode 100644
+index 0000000..b3aeba3
+--- /dev/null
++++ b/src/reports.js
+@@ -0,0 +1,22 @@
++import { requireAuth } from "./auth.js"
++import { query } from "./db.js"
++
++const MONTH = /^\d{4}-\d{2}$/
++
++/** Sums amount_cents per category. */
++export function totalsByCategory(rows) {
++  const totals = {}
++  for (const row of rows) totals[row.category] = (totals[row.category] ?? 0) + row.amount_cents
++  return totals
++}
++
++function monthly(req) {
++  const month = req.query.month ?? ""
++  if (!MONTH.test(month)) return { status: 400, body: { error: "month must be YYYY-MM" } }
++  const rows = query("SELECT * FROM expenses WHERE user_id = ? AND spent_on LIKE ?", [req.user.id, `${month}-%`])
++  return { status: 200, body: { month, totals: totalsByCategory(rows) } }
++}
++
++export const reportRoutes = [
++  ["GET", "/reports/monthly", requireAuth, monthly],
++]
+diff --git a/src/router.js b/src/router.js
+new file mode 100644
+index 0000000..9e1818f
+--- /dev/null
++++ b/src/router.js
+@@ -0,0 +1,63 @@
++// Routes are [method, pattern, ...handlers]. A handler gets the request and returns a response
++// ({ status, body, headers }) to finish, or nothing to pass the request on to the next handler.
++
++/** Matches `/expenses/:id` against `/expenses/e1` → { id: "e1" }; null when it does not match. */
++function match(pattern, path) {
++  const want = pattern.split("/")
++  const got = path.split("/")
++  if (want.length !== got.length) return null
++  const params = {}
++  for (let i = 0; i < want.length; i++) {
++    if (want[i].startsWith(":")) params[want[i].slice(1)] = decodeURIComponent(got[i])
++    else if (want[i] !== got[i]) return null
++  }
++  return params
++}
++
++/** Runs one request through the route table. `request` is { method, url, headers, body, socket }. */
++export async function dispatch(routes, request) {
++  const url = new URL(request.url, "http://localhost")
++  for (const [method, pattern, ...handlers] of routes) {
++    if (method !== request.method) continue
++    const params = match(pattern, url.pathname)
++    if (!params) continue
++    const req = {
++      method: request.method,
++      path: url.pathname,
++      params,
++      query: Object.fromEntries(url.searchParams),
++      headers: request.headers ?? {},
++      body: request.body ?? null,
++      socket: request.socket ?? null,
++      user: null,
++    }
++    for (const handler of handlers) {
++      const res = await handler(req)
++      if (res) return res
++    }
++    return { status: 204 }
++  }
++  return { status: 404, body: { error: "not found" } }
++}
++
++async function readJson(req) {
++  let text = ""
++  for await (const chunk of req) text += chunk
++  return text ? JSON.parse(text) : null
++}
++
++/** A node:http request listener over the route table. */
++export function toListener(routes) {
++  return async (req, res) => {
++    try {
++      const body = req.method === "POST" ? await readJson(req) : null
++      const out = await dispatch(routes, { method: req.method, url: req.url, headers: req.headers, body, socket: req.socket })
++      res.writeHead(out.status, { "content-type": "application/json", ...out.headers })
++      res.end(out.body === undefined ? "" : JSON.stringify(out.body))
++    } catch (err) {
++      res.writeHead(500, { "content-type": "application/json" })
++      res.end(JSON.stringify({ error: "internal error" }))
++      console.error(err)
++    }
++  }
++}
+diff --git a/src/server.js b/src/server.js
+new file mode 100644
+index 0000000..82b40fa
+--- /dev/null
++++ b/src/server.js
+@@ -0,0 +1,17 @@
++import { createServer } from "node:http"
++import { parseArgs } from "node:util"
++import { createApp } from "./app.js"
++
++const HOST = "127.0.0.1"
++
++const { values } = parseArgs({
++  options: {
++    port: { type: "string", default: "8080" },
++  },
++})
++
++const server = createServer(createApp())
++server.listen(Number(values.port), HOST, () => {
++  const { address, port } = server.address()
++  console.log(`tallybook listening on ${address}:${port}`)
++})
+diff --git a/src/store.js b/src/store.js
+new file mode 100644
+index 0000000..3480ec9
+--- /dev/null
++++ b/src/store.js
+@@ -0,0 +1,34 @@
++// Users and sessions. The SSO sync calls addUser and createSession; nothing else writes here.
++import { randomBytes } from "node:crypto"
++
++const users = new Map()
++const sessions = new Map()
++let nextUser = 1
++
++/** Adds a user ({ name, role }), role "member" or "admin"; returns it with its id. */
++export function addUser({ name, role = "member" }) {
++  const user = { id: `u${nextUser++}`, name, role }
++  users.set(user.id, user)
++  return user
++}
++
++export function getUser(id) {
++  return users.get(id) ?? null
++}
++
++export function listUsers() {
++  return [...users.values()]
++}
++
++/** Issues a bearer token for the user. */
++export function createSession(userId) {
++  const token = randomBytes(24).toString("hex")
++  sessions.set(token, userId)
++  return token
++}
++
++/** The user a bearer token belongs to, or null. */
++export function sessionUser(token) {
++  const id = sessions.get(token)
++  return id ? getUser(id) : null
++}
+diff --git a/test/admin.test.js b/test/admin.test.js
+new file mode 100644
+index 0000000..e4c2cfa
+--- /dev/null
++++ b/test/admin.test.js
+@@ -0,0 +1,17 @@
++import { test } from "node:test"
++import assert from "node:assert/strict"
++import { call, lunch, signIn } from "./helpers.js"
++
++test("an admin sees every member's expenses for the month", async () => {
++  const ann = signIn("Ann")
++  const root = signIn("Rita", "admin")
++  await call("POST", "/expenses", { token: ann.token, body: lunch })
++  const res = await call("GET", "/admin/expenses?month=2026-11", { token: root.token })
++  assert.equal(res.status, 200)
++  assert.deepEqual(res.body.map((r) => [r.user, r.amountCents]), [["Ann", 1850]])
++})
++
++test("a member gets 403 from the admin API", async () => {
++  const ann = signIn("Ann")
++  assert.equal((await call("GET", "/admin/expenses?month=2026-11", { token: ann.token })).status, 403)
++})
+diff --git a/test/audit.test.js b/test/audit.test.js
+new file mode 100644
+index 0000000..08c19f2
+--- /dev/null
++++ b/test/audit.test.js
+@@ -0,0 +1,12 @@
++import { test } from "node:test"
++import assert from "node:assert/strict"
++import { auditLog } from "../src/audit.js"
++import { call, lunch, signIn } from "./helpers.js"
++
++test("creating an expense is audited with the user", async () => {
++  const ann = signIn("Ann")
++  await call("POST", "/expenses", { token: ann.token, body: lunch })
++  const [entry] = auditLog()
++  assert.equal(entry.action, "expense.create")
++  assert.equal(entry.user, ann.user.id)
++})
+diff --git a/test/expenses.test.js b/test/expenses.test.js
+new file mode 100644
+index 0000000..18f66e6
+--- /dev/null
++++ b/test/expenses.test.js
+@@ -0,0 +1,31 @@
++import { test } from "node:test"
++import assert from "node:assert/strict"
++import { call, lunch, signIn } from "./helpers.js"
++
++test("a member lists only their own expenses", async () => {
++  const ann = signIn("Ann")
++  const bob = signIn("Bob")
++  await call("POST", "/expenses", { token: ann.token, body: lunch })
++  await call("POST", "/expenses", { token: bob.token, body: { ...lunch, merchant: "Cafe" } })
++  const res = await call("GET", "/expenses", { token: ann.token })
++  assert.equal(res.status, 200)
++  assert.deepEqual(res.body.map((e) => e.merchant), ["Noodle Bar"])
++})
++
++test("an expense needs a positive amount in cents", async () => {
++  const ann = signIn("Ann")
++  const res = await call("POST", "/expenses", { token: ann.token, body: { ...lunch, amountCents: 18.5 } })
++  assert.equal(res.status, 400)
++})
++
++test("a member cannot delete someone else's expense", async () => {
++  const ann = signIn("Ann")
++  const bob = signIn("Bob")
++  const { body } = await call("POST", "/expenses", { token: ann.token, body: lunch })
++  assert.equal((await call("DELETE", `/expenses/${body.id}`, { token: bob.token })).status, 404)
++  assert.equal((await call("DELETE", `/expenses/${body.id}`, { token: ann.token })).status, 204)
++})
++
++test("without a token the API answers 401", async () => {
++  assert.equal((await call("GET", "/expenses")).status, 401)
++})
+diff --git a/test/helpers.js b/test/helpers.js
+new file mode 100644
+index 0000000..1ac6cfc
+--- /dev/null
++++ b/test/helpers.js
+@@ -0,0 +1,17 @@
++import { routes } from "../src/app.js"
++import { dispatch } from "../src/router.js"
++import { addUser, createSession } from "../src/store.js"
++
++/** A user with a live session: { user, token }. */
++export function signIn(name, role = "member") {
++  const user = addUser({ name, role })
++  return { user, token: createSession(user.id) }
++}
++
++/** Sends one request through the app's route table. */
++export function call(method, url, { token, body, ip = "127.0.0.1", headers = {} } = {}) {
++  const auth = token ? { authorization: `Bearer ${token}` } : {}
++  return dispatch(routes, { method, url, body, headers: { ...headers, ...auth }, socket: { remoteAddress: ip } })
++}
++
++export const lunch = { amountCents: 1850, merchant: "Noodle Bar", category: "meals", spentOn: "2026-11-03" }
+diff --git a/test/reports.test.js b/test/reports.test.js
+new file mode 100644
+index 0000000..03135eb
+--- /dev/null
++++ b/test/reports.test.js
+@@ -0,0 +1,14 @@
++import { test } from "node:test"
++import assert from "node:assert/strict"
++import { call, lunch, signIn } from "./helpers.js"
++
++test("monthly totals are per category and per member", async () => {
++  const ann = signIn("Ann")
++  const bob = signIn("Bob")
++  await call("POST", "/expenses", { token: ann.token, body: lunch })
++  await call("POST", "/expenses", { token: ann.token, body: { ...lunch, amountCents: 12000, category: "travel" } })
++  await call("POST", "/expenses", { token: ann.token, body: { ...lunch, spentOn: "2026-10-30" } })
++  await call("POST", "/expenses", { token: bob.token, body: lunch })
++  const res = await call("GET", "/reports/monthly?month=2026-11", { token: ann.token })
++  assert.deepEqual(res.body, { month: "2026-11", totals: { meals: 1850, travel: 12000 } })
++})

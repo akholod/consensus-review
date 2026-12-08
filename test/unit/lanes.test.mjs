@@ -923,6 +923,16 @@ test("decideSceptic notes: capped free text, uncut verified quote, citation only
   assert.deepEqual(legacy.downgraded, { verifier: "legacy refuted without citation" })
 })
 
+test("decideSceptic notes: a concern's leading Check: survives the 500-character cap", () => {
+  const evidence = `Check: grep -n retry src/a.js ${"d".repeat(600)}`
+  const entry = decideSceptic({}, ["F1"], [ballot("F1", "DISAGREE_CONCERN", { evidence })], {}, GUARDED).perFinding.F1
+  const [concern] = renderSceptic(entry).concerns
+  assert.equal(concern.voter, "verifier")
+  assert.ok(concern.text.startsWith("Check: grep -n retry src/a.js"), concern.text)
+  assert.equal(concern.text.length, 500)
+  assert.ok(concern.text.endsWith("…"))
+})
+
 test("renderSceptic: language-neutral tokens; one-line concerns, quotes fenced so they cannot break out", () => {
   const LABEL = /^(\w[\w-]*: (AGREE|EVIDENCE|CONCERN)(, )?)+$/
   const fenced = "GUARD\n```\n# x\n````"
