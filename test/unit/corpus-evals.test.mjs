@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { addCase, diffPrefixes, draftKey, keyErrors, materialize } from "../../evals/corpus/lib.mjs"
+import { addCase, diffPrefixes, draftKey, keyErrors, materialize, parseReport, tally } from "../../evals/corpus/lib.mjs"
 
 const finding = (id, over = {}) => ({
   id, title: `title ${id}`, file: `src/${id}.js`, line: "10-12", dimension: "impact", failure_scenario: `scenario ${id}`, ...over,
@@ -209,4 +209,88 @@ test("draftKey joins a row without an id to its finding by file and line", () =>
   const rows = [row("", { location: "src/F2.js:10-12" }), row("", { location: "src/F1.js:99" })]
 
   assert.deepEqual(draftKey([finding("F1"), finding("F2")], rows).map((entry) => entry.id), ["F2"])
+})
+
+const REPORT = [
+  "# Consensus Review — uncommitted in /work/shop",
+  "Totals: P0=0 P1=1 P2=2",
+  "## P0",
+  "## P1",
+  "### F1 Late enroll revokes the token `x`  `src/store.ts:169-170`  [codex]  (impact/correctness), survived sceptic (verifier: AGREE)",
+  "Risk: the agent loses access.",
+  "",
+  "Fix: check the order.",
+  "## P2",
+  "### F9. Labels are not in the hash  `src/map.ts:88`  [claude|codex]  (architecture/correctness)",
+  "### Grouped",
+  "- two small remarks",
+  "## Dimension summary",
+  "### not a finding  `src/x.ts:1`  [claude]  (impact/correctness)",
+  "## Unconfirmed (single-source)",
+  "### F2 Duplicate snapshot keeps the window open  `src/store.ts:158`  [codex]  (impact/correctness), P1 → unconfirmed",
+  "## Open questions (ungraded)",
+  "- **tests:** is the boundary covered?",
+  "- **impact:** `src/store.ts:158`: a late retry may revoke a live token",
+  "## Dropped / Downgraded (sceptic)",
+  "- F2 P1 → Unconfirmed",
+  "### F7 not a row either  `src/y.ts:2`  [claude]  (tests/tests)",
+].join("\n")
+
+test("parseReport reads the entries of P0–P2 and the parked sections, and the open questions", () => {
+  const { rows, questions } = parseReport(REPORT)
+
+  assert.deepEqual(rows, [
+    { n: 1, id: "F1", section: "P1", severity: "P1", location: "src/store.ts:169-170", sources: ["codex"],
+      claim: "Late enroll revokes the token `x`\nRisk: the agent loses access.\nFix: check the order." },
+    { n: 2, id: "F9", section: "P2", severity: "P2", location: "src/map.ts:88", sources: ["claude", "codex"], claim: "Labels are not in the hash" },
+    { n: 3, id: null, section: "P2", severity: "P2", location: "", sources: [], claim: "Grouped\n- two small remarks" },
+    { n: 4, id: "F2", section: "unconfirmed", severity: null, location: "src/store.ts:158", sources: ["codex"], claim: "Duplicate snapshot keeps the window open" },
+  ])
+  assert.deepEqual(questions, [
+    { n: 1, text: "**tests:** is the boundary covered?" },
+    { n: 2, text: "**impact:** `src/store.ts:158`: a late retry may revoke a live token" },
+  ])
+})
+
+const seed = (id, origin, key, over = {}) => ({ id, kind: "seed", origin, status: "verified", severity: { key, accepted: key === "P1" ? ["P0", "P1", "P2"] : ["P1", "P2"] }, ...over })
+const KEY = { entries: [
+  seed("S1", "found", "P1"), seed("S2", "found", "P2"), seed("S3", "missed", "P2"), seed("S4", "missed", "P1"), seed("S5", "found", "P2"),
+  seed("S6", "missed", "P1", { status: "draft" }),
+  { id: "C1", kind: "control", origin: "found", status: "verified" },
+  { id: "C2", kind: "control", origin: "found", status: "verified" },
+] }
+const label = (n, kind, ids = []) => ({ n, label: kind, ids, trace: true, reason: "" })
+
+test("tally places each seed by where the review put it and counts rows by label", () => {
+  const report = parseReport(REPORT)
+  const labels = {
+    rows: [label(1, "hit", ["S1", "S2"]), label(2, "control", ["C1"]), label(3, "refuted"), label(4, "hit", ["S3"])],
+    questions: [{ n: 1, ids: [] }, { n: 2, ids: ["S3", "S4"] }],
+  }
+
+  const { entries, totals } = tally(KEY, report, labels)
+
+  assert.deepEqual(entries.map((entry) => [entry.id, entry.outcome, entry.severityOk]), [
+    ["S1", "reported", true], // row 1 is a P1; S1 accepts P0–P2
+    ["S2", "reported", true], // the same row; S2 accepts P1–P2
+    ["S3", "parked", null], // only the Unconfirmed row hits it; the question does not outrank that
+    ["S4", "question", null],
+    ["S5", "absent", null],
+    ["C1", "reported", null],
+    ["C2", "absent", null],
+  ])
+  assert.deepEqual(totals, {
+    found: { reported: 2, absent: 1 }, missed: { parked: 1, question: 1 }, controlsReported: 1,
+    rows: { hit: 2, control: 1, refuted: 1, other: 0 }, gradedRows: 3, gradedRefuted: 1,
+  })
+})
+
+test("tally marks a severity outside the accepted band and treats an unlabelled row as other", () => {
+  const report = parseReport(REPORT.replace("## P1\n### F1", "## P0\n### F1").replace("## P0\n## P0", "## P0"))
+  const key = { entries: [seed("S2", "found", "P2")] }
+
+  const { entries, totals } = tally(key, report, { rows: [label(1, "hit", ["S2"])], questions: [] })
+
+  assert.deepEqual(entries.map((entry) => [entry.outcome, entry.severityOk]), [["reported", false]]) // reported as P0; S2 accepts P1–P2
+  assert.deepEqual(totals.rows, { hit: 1, control: 0, refuted: 0, other: 3 })
 })

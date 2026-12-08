@@ -91,6 +91,29 @@ entries are scored. Entries use the shape of `test/fixtures/arch-review/answer-k
 (`files`, `match.mechanism`, `match.consequences`, `severity.accepted`), so the frozen scoring rules
 in `docs/design/arch-review-measurements.md` apply to them.
 
+### Running a review on a case
+
+```sh
+node evals/corpus/run.mjs <run id> --label baseline            # a full /consensus-review, in a temp repo
+node evals/corpus/run.mjs <run id> --label no-sceptic --args "sceptic=off"
+node evals/corpus/score.mjs ~/.local/share/consensus-review/runs/<run id>/<stamp>-<label>
+```
+
+`run.mjs` reviews the materialised case with a nested `claude -p --permission-mode auto` and this
+working tree as the plugin (`--plugin <dir>` for another version). It keeps the session stream, the
+final report and the run archive, and marks the run `valid` only when it reached its report with no
+permission denied. One run costs dollars and quota.
+
+`score.mjs` hands the report's rows, shuffled and without their section, to a fresh read-only model
+session together with the key and `scoring-rules.md`. Each row becomes `hit` (states a seed),
+`control` (repeats a known false claim), `refuted` (the scorer shows from the code that the claim is
+false) or `other`. Most rows of a real review are `other`: the key holds only the known defects, so
+an unlisted finding counts neither way. Per seed the outcome is `reported` (under P0–P2), `parked`
+(only under Unconfirmed or Unverified), `question` or `absent`.
+
+`score.json` records the hash of `scoring-rules.md`. Scores under different hashes do not compare:
+change the rules only before a series of runs, never between the runs you want to compare.
+
 ### What the numbers can and cannot say
 
 - Recall over `found` seeds is biased upward: the review found each of them once already. Use it to

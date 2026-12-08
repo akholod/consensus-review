@@ -158,3 +158,80 @@ export function keyErrors(key, hasFile) {
   }
   return errors
 }
+
+const SECTIONS = [
+  [/^## P0\b/, "P0"], [/^## P1\b/, "P1"], [/^## P2\b/, "P2"], [/^## Unconfirmed\b/, "unconfirmed"],
+  [/^## Unverified\b/, "unverified"], [/^## Open questions\b/, "questions"], [/^## Dropped\b/, "dropped"],
+]
+const HEADING = /^### (?:(F\d+)\.? )?(.*?)\s+`([^`\s]+:[\d,\s-]+)`\s+\[([^\]]+)\]\s+\(([^)]*)\)(.*)$/
+
+/**
+ * The findings and open questions of a final /consensus-review report.
+ * `rows`: one per `###` entry under P0, P1, P2, Unconfirmed and Unverified, as
+ * `{n, id, section, severity, location, sources, claim}`; `severity` is the section for P0–P2 and null
+ * for a parked entry, `claim` is the title and the entry's text. An entry without a `file:line` (a
+ * group of minor remarks) keeps an empty location. `questions`: `{n, text}` per bullet of Open questions.
+ */
+export function parseReport(markdown) {
+  const rows = [], questions = []
+  let section = null, row = null
+  for (const line of markdown.split("\n")) {
+    if (line.startsWith("## ")) {
+      section = SECTIONS.find(([pattern]) => pattern.test(line))?.[1] || null
+      row = null
+    } else if (line.startsWith("### ") && section && !["questions", "dropped"].includes(section)) {
+      const match = line.match(HEADING)
+      row = {
+        n: rows.length + 1, id: match?.[1] || null, section, severity: /^P[012]$/.test(section) ? section : null,
+        location: match?.[3] || "", sources: match ? match[4].split("|").map((source) => source.trim()) : [],
+        claim: match ? match[2].trim() : line.slice(4).trim(),
+      }
+      rows.push(row)
+    } else if (section === "questions" && /^\s*[-*] /.test(line)) {
+      questions.push({ n: questions.length + 1, text: line.replace(/^\s*[-*] /, "").trim() })
+    } else if (row && line.trim()) {
+      row.claim += `\n${line.trim()}`
+    }
+  }
+  return { rows, questions }
+}
+
+const GRADED = ["P0", "P1", "P2"]
+
+/**
+ * What a review did with each verified key entry, from the scorer's labels.
+ * A seed is `reported` when a row under P0–P2 hits it, `parked` when only an Unconfirmed or Unverified
+ * row does, `question` when only an open question states it, `absent` otherwise. `severityOk` says
+ * whether a reporting row's severity is one the key accepts. Returns `{entries, totals}`: `totals`
+ * counts seeds by origin and outcome, the controls that were reported again, and rows by label.
+ */
+export function tally(key, { rows, questions }, labels) {
+  const labelOf = new Map(labels.rows.map((label) => [label.n, label]))
+  const askedOf = new Map((labels.questions || []).map((label) => [label.n, label.ids || []]))
+  const hits = (id, kind) => rows.filter((row) => labelOf.get(row.n)?.label === kind && labelOf.get(row.n).ids?.includes(id))
+  const entries = key.entries.filter((entry) => entry.status === "verified").map((entry) => {
+    const found = hits(entry.id, entry.kind === "seed" ? "hit" : "control")
+    const graded = found.filter((row) => GRADED.includes(row.section))
+    const asked = questions.some((question) => askedOf.get(question.n)?.includes(entry.id))
+    const outcome = graded.length ? "reported" : found.length ? "parked" : asked && entry.kind === "seed" ? "question" : "absent"
+    return {
+      id: entry.id, kind: entry.kind, origin: entry.origin, severity: entry.severity?.key ?? null, outcome,
+      rows: found.map((row) => row.n),
+      severityOk: entry.kind === "seed" && graded.length ? graded.some((row) => entry.severity.accepted.includes(row.severity)) : null,
+    }
+  })
+  const totals = { found: {}, missed: {}, controlsReported: 0, rows: { hit: 0, control: 0, refuted: 0, other: 0 }, gradedRows: 0, gradedRefuted: 0 }
+  for (const entry of entries) {
+    if (entry.kind === "control") totals.controlsReported += entry.outcome === "reported" ? 1 : 0
+    else totals[entry.origin][entry.outcome] = (totals[entry.origin][entry.outcome] || 0) + 1
+  }
+  for (const row of rows) {
+    const label = labelOf.get(row.n)?.label || "other"
+    totals.rows[label]++
+    if (GRADED.includes(row.section)) {
+      totals.gradedRows++
+      if (label === "refuted") totals.gradedRefuted++
+    }
+  }
+  return { entries, totals }
+}
