@@ -2,9 +2,9 @@
 
 Full notes for each release: [GitHub releases](https://github.com/akholod/consensus-review/releases).
 
-## Unreleased
+## 0.15.0
 
-Changes that follow from a month of executor triage of real reports (46 reports, 2026-11-09 to 2026-12-07): what executors fixed, what they dropped and why.
+A review can be given the spec of the change without losing its independence, and the report carries less noise. The changes follow from a month of executor triage of real reports (46 reports, 2026-11-09 to 2026-12-07): what executors fixed, what they dropped and why.
 
 - **Changed — severity follows the sceptic voters.** A confirmed finding
   whose voters all suggest a lower severity takes the highest of those
