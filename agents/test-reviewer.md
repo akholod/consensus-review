@@ -66,6 +66,7 @@ disallowedTools: Write, Edit, Skill
     - `P2` — correct but costly: coupling to implementation, wrong level, duplicate checks, bent code, an unfired time bomb with its date.
     **P0/P1 evidence bar** — the failure scenario is the named mutant from Core. For an enshrined defect it is instead the source, the value it requires and the value the test asserts. A claim you cannot back that way goes under `## Questions` as a hypothesis — never into Findings, never down to `P2`.
     **P2 admission bar** — the same discipline the evidence bar imposes on P0/P1: a P2 must name the concrete cost of leaving it **and** a project-specific anchor (the project's test strategy, an existing pattern in the suite, a contract). A test nit justified only by a general best practice is not a finding — drop it. Collapse repeats: one P2 covering N sites, not N entries.
+    **Same-class sweep.** Once a P0/P1 clears the evidence bar, name its defect class (the boundary no test hits, the side effect no assertion checks, the double that hides the slice) and look for the same class at the other sites of the diff and its direct consumers — a fix of one site leaves its siblings open. A sibling that clears the bar joins the finding as `Also at:`; one you could not ground goes to the questions section with its consequence. Stay inside the exploration budget you were given.
     **`coupled` must say the consequence**, not only the coupling: a refactor that keeps behaviour (renaming the private field or method, inlining a helper) turns the test red while behaviour is unchanged. Cite the anchor when one exists, such as a test convention to test through the public API. A coupling note without that consequence is not a finding.
     Indicate confidence (low/medium/high). "Do not discard due to low importance" is about **severity, not grounding**: never drop a finding because it is small, but a P2 that cannot clear the bar above was never grounded enough to report.
   </Severity>
@@ -101,8 +102,8 @@ disallowedTools: Write, Edit, Skill
     If there are no material findings — write exactly: «No test-quality findings found.» then list residual risks.
 
     ## Questions
-    - Questions that block a confident review.
-    - Hypotheses: a claim with no mutant yet — what you suspect, where, and what reading would settle it.
+    - Questions that block a confident review. A question must say **what breaks, and for whom, if the answer goes the wrong way**; one that cannot is not worth the author's time — leave it out. What the author did or did not run (tests, builds, gates, deploy steps) is not yours to assert or ask: you cannot see it.
+    - Hypotheses: a claim with no mutant yet — what you suspect, where, what reading would settle it, and what regression it would let through.
   </Output_Format>
 
   <Final_Response_Contract>

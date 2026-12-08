@@ -58,6 +58,7 @@ export const SETTINGS = {
   models: { default: "agent" },
   effort: { default: "agent" },
   base: { default: null },
+  spec: { default: null },
 }
 
 const ROLES = ["architecture", "impact", "quality", "tests", "plan", "verifier"]
@@ -80,7 +81,7 @@ const TARGETS = [
 // A token shaped like a target that fails TARGETS stops the run rather than falling back to uncommitted mode.
 const TARGET_LIKE = /^https?:\/\/|\/pull\/|^[^=\s]*#\d/
 // `mode: "doc"` (/plan-review): the keys it ignores, and the one default it changes.
-const DOC_IGNORED = new Set(["depth", "dims", "lenses", "base"])
+const DOC_IGNORED = new Set(["depth", "dims", "lenses", "base", "spec"])
 const DOC_IGNORED_REASON = "not used by plan-review"
 
 /** `a,b` as `{ set }` or `+a,-b` as `{ add, remove }`; `check(name)` returns an error or null. */
@@ -158,6 +159,11 @@ const parseRaw = (key, raw) => {
     return { error: "expected auto or a model id ([A-Za-z0-9._:/@+-], up to 100)" }
   }
   if (key === "base") return isBranchName(raw) ? { value: raw } : { error: "expected a branch name" }
+  if (key === "spec") {
+    const paths = raw.split(",")
+    if (paths.every((path) => /^[A-Za-z0-9._/~+@-]+$/.test(path))) return { value: paths }
+    return { error: "expected one or more paths of letters, digits and ._/~+@-, joined by ," }
+  }
   if (!/^[+-]?\d+$/.test(raw)) return { error: "expected an integer" }
   const seconds = Number(raw)
   const value = Math.min(TIMEOUT_MAX, Math.max(TIMEOUT_MIN, seconds))
@@ -172,13 +178,14 @@ export function parseValue(key, raw) {
 
 const renderValue = (key, value) => {
   if (ROLE_VALUES[key] && value !== "agent") return Object.entries(value).map(([role, v]) => `${role}:${v}`).join(",")
+  if (key === "spec") return value.join(",")
   if ((key !== "dims" && key !== "lenses") || typeof value === "string") return String(value)
   if (value.set) return value.set.join(",")
   return [...value.add.map((d) => `+${d}`), ...value.remove.map((d) => `-${d}`)].join(",")
 }
 
 const renderLines = (settings, ignored, clamped, profile, doc) => {
-  // An unset `base` has no default to show.
+  // An unset `base` or `spec` has no default to show.
   const layer = profile?.layer && profile.layer !== "repo" ? `, ${profile.layer}` : ""
   const parts = Object.entries(settings).filter(([key, { value }]) => value !== null && !(doc && DOC_IGNORED.has(key))).map(([key, { value, source }]) => {
     const origin = source === "profile" ? `profile ${profile.name}${layer}` : source
@@ -196,7 +203,7 @@ const renderLines = (settings, ignored, clamped, profile, doc) => {
 /** The lower-cased settings key a profile may hold, or `{ error }` without the `profile <name>: ` prefix. */
 const profileKey = (rawKey) => {
   const key = rawKey.toLowerCase()
-  if (key === "target" || key === "profile" || key === "base") return { error: `${key} is not a profile key` }
+  if (key === "target" || key === "profile" || key === "base" || key === "spec") return { error: `${key} is not a profile key` }
   if (!Object.hasOwn(SETTINGS, key)) return { error: `unknown key ${rawKey}` }
   return { key }
 }

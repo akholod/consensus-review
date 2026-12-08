@@ -34,6 +34,7 @@ const DEFAULTS = {
   models: { value: "agent", source: "default" },
   effort: { value: "agent", source: "default" },
   base: { value: null, source: "default" },
+  spec: { value: null, source: "default" },
 }
 const DEFAULT_LINE = "Settings: depth=auto (default) | dims=tier (default) | lenses=auto (default) | sceptic=strict (default) | lang=en (default) | out=default (default) | archive=on (default) | consultant=auto (default) | extra=off (default) | pi-model=auto (default) | timeout=900 (default) | models=agent (default) | effort=agent (default)"
 
@@ -273,6 +274,29 @@ test("base without a PR target is ignored with a reason", () => {
   assert.deepEqual(r.ignored, [{ token: "base=release", reason: "no PR target" }])
 })
 
+// spec (plan 2026-12-08, C4): one or more paths, kept as typed and in order; unset by default.
+test("spec: paths are kept in order and shown on the Settings line", () => {
+  assert.deepEqual(resolveSettings(["spec=docs/plan.md"]).settings.spec, { value: ["docs/plan.md"], source: "flag" })
+  const two = resolveSettings(["spec=.omc/plans/a.md,docs/b.md"])
+  assert.deepEqual(two.settings.spec.value, [".omc/plans/a.md", "docs/b.md"])
+  assert.ok(two.lines.settings.endsWith(" | spec=.omc/plans/a.md,docs/b.md (flag)"), two.lines.settings)
+  assert.doesNotMatch(resolveSettings([]).lines.settings, /spec=/)
+})
+
+for (const raw of ["", "a.md,,b.md", "a|b.md", "$(x).md"]) {
+  test(`spec=${raw} stops: expected paths`, () => {
+    assert.deepEqual(resolveSettings([`spec=${raw}`]),
+      { error: `spec=${raw}: expected one or more paths of letters, digits and ._/~+@-, joined by ,` })
+  })
+}
+
+test("spec is not a profile key, and plan-review ignores it", () => {
+  assert.deepEqual(resolveSettings([], team({ spec: "docs/plan.md" })), { error: "profile team: spec is not a profile key" })
+  const r = doc(["docs/p.md", "spec=docs/plan.md"])
+  assert.deepEqual(r.ignored, [{ token: "spec=docs/plan.md", reason: "not used by plan-review" }])
+  assert.equal(r.settings.spec.value, null)
+})
+
 test("base is not a profile key", () => {
   assert.deepEqual(resolveSettings(["#1"], team({ base: "release" })), { error: "profile team: base is not a profile key" })
 })
@@ -284,7 +308,7 @@ test("P6: a flag dims replaces the profile dims whole", () => {
 
 test("drift: SETTINGS keys in order", () => {
   assert.deepEqual(Object.keys(SETTINGS), [
-    "depth", "dims", "lenses", "sceptic", "lang", "out", "archive", "consultant", "extra", "pi-model", "timeout", "models", "effort", "base",
+    "depth", "dims", "lenses", "sceptic", "lang", "out", "archive", "consultant", "extra", "pi-model", "timeout", "models", "effort", "base", "spec",
   ])
 })
 

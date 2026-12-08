@@ -127,6 +127,9 @@ function finish(v) {
   if (joined.value) entries.push({ to: "findings/verification.json", content: json(joined.value) })
   copy("synthesis.json", "findings/synthesis.json")
   copy("claude-findings.json", "findings/claude.json")
+  copy("questions.json", "findings/questions.json")
+  copy("questions-dropped.json", "findings/questions-dropped.json")
+  for (const name of ["requirements.md", "decisions.json", "spec-matches.json", "spec.decision.json"]) copy(name, `spec/${name}`)
   copy("verifier.verdicts.json", "sources/finding-verifier/output.json")
   for (const file of files.filter((f) => /^lenses-.+\.md$/.test(f)).sort()) copy(file, `sources/lenses/${file}`)
   for (const name of names) if (prompt(name)) copy(prompt(name), `sources/${name}/prompt.md`)
@@ -141,11 +144,14 @@ function finish(v) {
   const transcribed = [
     ["synthesis.json", "findings/synthesis.json"], ["claude-findings.json", "findings/claude.json"],
     ["verifier.verdicts.json", "sources/finding-verifier/output.json"], ["triage.json", "events.jsonl:triage"],
+    ["questions.json", "findings/questions.json"], ["questions-dropped.json", "findings/questions-dropped.json"],
+    ["requirements.md", "spec/requirements.md"], ["decisions.json", "spec/decisions.json"], ["spec-matches.json", "spec/spec-matches.json"],
   ].filter(([from]) => has(from)).map(([, to]) => to)
 
   const dims = Array.isArray(triage?.dims) ? triage.dims : (claude?.findings ?? []).map((f) => f?.dimension)
   const agents = [...new Set(dims.map((d) => AGENTS[d]).filter(Boolean))]
   if (has("verifier.verdicts.json") || decisions.sceptic) agents.push("finding-verifier")
+  if (has("spec.decision.json")) agents.push("spec-reader")
   const unavailable = agents.map((source) => ({ source, reason: UNAVAILABLE }))
 
   const p0p1 = (synthesis?.findings ?? []).some((f) => f?.severity === "P0" || f?.severity === "P1")

@@ -438,6 +438,19 @@ export function parseVotes(payload, sentIds) {
   return { status: Object.keys(votes).length ? "ok" : "unparseable", votes, ignored, duplicates }
 }
 
+/** Most severe first: the order `agreedSeverity` picks from. */
+const SEVERITIES = ["P0", "P1", "P2"]
+
+/**
+ * The severity the voters agree a confirmed finding deserves: the most severe of their suggestions
+ * (the smallest downgrade), and only when every voter that cast a vote suggested one. Null otherwise;
+ * the caller applies it only when it is lower than the finding's own severity.
+ */
+export function agreedSeverity(decision, suggestions) {
+  if (decision !== "confirmed" || !suggestions.length || suggestions.some((s) => !SEVERITIES.includes(s))) return null
+  return SEVERITIES.find((sev) => suggestions.includes(sev))
+}
+
 /**
  * The one source of truth for which refuters §8 runs; written into review.decision.json. One
  * `<name>-refuter` per lane present; at most one runs per known family, none from the panel's.
@@ -585,6 +598,7 @@ export function decideReview(lanes) {
  * already counted, or `unknown` is left out of the set and named in `excluded`.
  * Before the tally each DISAGREE_EVIDENCE quote goes through the injected `verifyCitation`; one that
  * does not verify, or any when none is injected, is a DISAGREE_CONCERN named in `downgraded`.
+ * `suggested` is the severity the cast votes agree on for a confirmed finding (`agreedSeverity`).
  */
 export function decideSceptic(lanes, ids, verifierPayload, refuterPayloads, { verifyCitation } = {}) {
   const verifier = verifierPayload === undefined ? "missing"
@@ -620,6 +634,12 @@ export function decideSceptic(lanes, ids, verifierPayload, refuterPayloads, { ve
   const parse = (payload) => Object.fromEntries(Object.entries(parseVotes(payload, ids).votes).map(([id, v]) => [id, check(v)]))
   const refuterBallots = Object.fromEntries(voters.map(([name]) => [name, refuterPayloads[name] ? parse(refuterPayloads[name]) : {}]))
   const ballots = { verifier: verifier === "ok" ? parse(verifierPayload) : {}, ...refuterBallots }
+  // Read only for the ids a voter has a valid vote on, so a duplicated id never reaches the tally.
+  // Only string ids: `fromEntries` would turn `["F1"]` into the key `F1` and overwrite the real vote's hint.
+  const hint = (payload) => Object.fromEntries((Array.isArray(payload) ? payload : Array.isArray(payload?.verdicts) ? payload.verdicts : [])
+    .filter((item) => typeof item?.id === "string").map((item) => [item.id, item.suggested_severity]))
+  const hints = { verifier: verifier === "ok" ? hint(verifierPayload) : {},
+    ...Object.fromEntries(voters.map(([name]) => [name, hint(refuterPayloads[name])])) }
   const words = Object.fromEntries(Object.entries(ballots)
     .map(([name, b]) => [name, Object.fromEntries(Object.entries(b).map(([id, v]) => [id, v.verdict]))]))
   const perFinding = tallyVotes(ids, words)
@@ -629,6 +649,7 @@ export function decideSceptic(lanes, ids, verifierPayload, refuterPayloads, { ve
     entry.label = cast.map(([name, v]) => `${shortName(name)}: ${DISPLAY_KIND[v.verdict]}`).join(", ")
     entry.notes = Object.fromEntries(cast.map(([name, v]) =>
       [name, { kind: v.verdict, text: noteText(v.evidence), ...(v.citation && { citation: v.citation }) }]))
+    entry.suggested = agreedSeverity(entry.decision, Object.keys(entry.votes).map((name) => hints[name][id]))
     entry.render = renderSceptic(entry)
   }
   const familySkip = Object.values(lanes).some((s) => /^skipped \((same-family|independence unknown)/.test(s.display))

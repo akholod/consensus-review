@@ -91,3 +91,11 @@ first. Each PR runs twice, so the cost is 2× strict runs, up to about
 ## Results
 
 Pending.
+
+## Addendum (2026-12-08): severity by votes
+
+`suggested_severity` was collected and never read. `decideSceptic` now sets `perFinding.<id>.suggested` for a
+`confirmed` finding: the most severe of the voters' suggestions, and only when every voter that cast a vote gave
+one. The arbiter lowers the finding to it when it is lower than the reported severity and logs the change; votes
+never raise a severity. Source: in a month of real reports about 30 P1 findings carried a voter's P2 suggestion
+that the arbiter did not apply, and the executors who triaged them sided with the voters.

@@ -161,6 +161,26 @@ test("a strict run is archived per the mapping, under the cwd repo even when the
   assert.equal(execFileSync("git", ["-C", w.top, "status", "--porcelain"], { encoding: "utf8" }), "?? .gitignore\n")
 })
 
+test("the agents' questions and the spec= files are archived byte-equal", (t) => {
+  const w = workspace()
+  t.after(w.cleanup)
+  fullRun(w.wd)
+  const kept = { questions: ["impact: a.js:3 — a retry after a timeout may double-charge the customer"] }
+  const dropped = { dropped: [{ item: "impact: — integration tests were not run", reason: "process claim" }] }
+  const spec = { files: [{ path: "docs/plan.md", lines: 8 }], decisions: [], rejectedDecisions: [], matches: {}, rejectedMatches: [] }
+  const decisions = { decisions: [{ id: "D1", text: "t", file: "docs/plan.md", line: 1, quote: "refunds within a day" }] }
+  const matches = { matches: [{ id: "F2", decision: "D1", why: "w" }] }
+  put(w.wd, { "questions.json": kept, "questions-dropped.json": dropped, "spec.decision.json": spec, "decisions.json": decisions, "spec-matches.json": matches, "requirements.md": "- Refunds reach the customer within a day.\n" })
+  const r = finish(w.top, ["--wd", w.wd, "--report", join(w.top, "r.md")])
+  assert.equal(r.code, 0, r.stderr)
+  assert.deepEqual(readJson(r.out.dir, "findings/questions.json"), kept)
+  assert.deepEqual(readJson(r.out.dir, "findings/questions-dropped.json"), dropped)
+  assert.deepEqual(readJson(r.out.dir, "spec/spec.decision.json"), spec)
+  assert.deepEqual(readJson(r.out.dir, "spec/decisions.json"), decisions)
+  assert.deepEqual(readJson(r.out.dir, "spec/spec-matches.json"), matches)
+  assert.equal(readFileSync(join(r.out.dir, "spec/requirements.md"), "utf8"), "- Refunds reach the customer within a day.\n")
+})
+
 test("T8.1: lenses.json and each rendered lens file are archived byte-equal; prompt.md stays the brief", (t) => {
   const w = workspace()
   t.after(w.cleanup)

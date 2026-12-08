@@ -14,8 +14,11 @@ import { dirname, join, basename } from "node:path"
 
 const SELF_DIR = dirname(fileURLToPath(import.meta.url))
 
-/** Agents that review or verify, and must therefore never hold a mutating tool. */
-const READ_ONLY_REQUIRED = /-reviewer$|-verifier$/
+/** Agents that review, verify or read a spec, and must therefore never hold a mutating tool. */
+const READ_ONLY_REQUIRED = /-reviewer$|-verifier$|-reader$/
+
+/** Agents that emit or vote on severities. `spec-reader` grades nothing, so the vocabulary is not its contract. */
+const GRADES = /-reviewer$|-verifier$/
 
 /** Marker of the generated vote sketch every verifier must carry. */
 const VERDICT_BLOCK = "<!-- BEGIN GENERATED: contracts/verdict.schema.json"
@@ -110,7 +113,7 @@ export function lint(root) {
 
     // L5a — the vocabulary the agent is contracted to emit must still be there.
     const severities = vocabulary(text, "P[0-9]")
-    for (const sev of contractSeverities) {
+    for (const sev of GRADES.test(stem) ? contractSeverities : []) {
       if (!severities.has(sev)) fail(rel, 1, `L5a: agent no longer names the contracted severity \`${sev}\``)
     }
 

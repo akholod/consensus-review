@@ -19,6 +19,7 @@ without one too. `/consensus-review:doctor` prints what each agent runs on.
 | `test-reviewer`          | `opus`                    | `high`     | measured: opus held recall and cut false findings, see below              |
 | `plan-reviewer`          | `opus`                    | `high`     | `/consensus-review:plan-review`: checks a document against the code       |
 | `finding-verifier`       | `opus`                    | `high`     | see below                                                                 |
+| `spec-reader`            | `sonnet`                  | default    | only with `spec=`: digests a plan and matches findings to its decisions; not a `models=` role |
 | codex consultant         | codex's configured model  | codex's    | the plugin passes no `--model`                                            |
 | pi consultant or extra   | picked by role, or `pi-model=<model>` | pi's | see [How pi picks its model](#how-pi-picks-its-model)                  |
 | claude-cli consultant    | `sonnet`                  | CLI default | a separate `claude -p`; same family as the panel                       |

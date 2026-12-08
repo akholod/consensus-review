@@ -23,3 +23,5 @@ The `/loop-review` verifier (`prompts/loop-review/verify.md`) emits exactly thre
 `reduced` is a **normalized** outcome, not a verifier output: it is `confirmed` accompanied by a `suggested_severity` lower than the reported severity. Consumers derive it; the verifier never emits it.
 
 `/consensus-review` sceptic votes (`finding-verifier` and the refuters) are defined by `contracts/verdict.schema.json`: `AGREE`, `DISAGREE_EVIDENCE` or `DISAGREE_CONCERN`, each with a `citation` and a `suggested_severity`. They are tallied into a decision per finding, and the decisions keep the words `confirmed`, `unconfirmed`, `refuted`.
+
+**Severity by votes.** For a `confirmed` finding the tally also gives `suggested`: the most severe of the voters' `suggested_severity` values (the smallest downgrade), set only when every voter that cast a vote gave one. When it is lower than the finding's severity, the arbiter applies it and logs the change with the votes. Votes never raise a severity.

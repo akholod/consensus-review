@@ -90,6 +90,7 @@ with its source (`flag`, `profile <name>` or `default`).
 | `effort=<role:effort,…>`  | request an effort per role (default `agent`: each agent's frontmatter effort). The same roles; efforts `low`, `medium`, `high`, `xhigh`, `max`, e.g. `effort=verifier:high,impact:high` |
 | `lenses=<list>`           | which project lenses may apply (see [Selecting lenses](#selecting-lenses-lenses)): `auto` (the default, every lens whose globs match), `none`, a set `lenses=payments,migrations`, or `lenses=+a,-b` to adjust `auto`. Do not mix both forms. Globs still gate a named lens; a named lens that does not exist or cannot apply stops the run |
 | `base=<branch>`           | the branch the PR targets. Needed only for a PR diffed from a local clone without `gh`, which stops without it; see [Pull requests without `gh`](#pull-requests-without-gh). Not a profile key; without a PR target it is listed in `Ignored args` |
+| `spec=<path[,path…]>`    | the plan or spec of the change. The lanes get only a digest of its business requirements and acceptance criteria, never its implementation steps; after the findings are merged, each is compared with the decisions the spec records, and one that contradicts a decision is listed under *Contradicts a recorded decision* with the quote. See [Reviewing against a spec](#reviewing-against-a-spec-spec). Not a profile key |
 
 P2 findings are always grouped: up to 7 are listed and the rest are rolled
 up by theme. The run archive holds every P2.
@@ -189,7 +190,7 @@ Anything else stops the run. `/loop-review` takes the same path, with
 | Tier   | When                                                                                              | Claude agents                             | Consultants |
 | ------ | ------------------------------------------------------------------------------------------------- | ----------------------------------------- | ----------- |
 | **T0** | only non-code changed                                                                             | none, short report                        | none        |
-| **T1** | small and isolated                                                                                | impact                                    | codex       |
+| **T1** | small and isolated                                                                                | impact, tests if the diff has any         | codex       |
 | **T2** | small or medium and local; medium and isolated; small but wide, with no high-risk path            | impact, quality, tests if the diff has any | codex       |
 | **T3** | large; structural; wide at medium size or more; **any size touching a high-risk path**            | the above plus architecture               | codex       |
 
@@ -298,6 +299,12 @@ only the local clone at the PR's head commit. In PR mode, a head commit
 missing from the local clone turns every quote outside the diff into a
 concern.
 
+Each voter may also suggest a severity. When a finding is confirmed and
+every voter that cast a vote suggests one lower than the report's, the
+finding takes the highest of those suggestions, and the *Dropped /
+Downgraded* section logs the change with the votes (`F3: P1 → P2`).
+Votes never raise a severity.
+
 Per finding, with `A` the `AGREE` votes, `E` the verified
 `DISAGREE_EVIDENCE` votes and `cast` every vote (concerns included),
 the rules apply in order:
@@ -336,6 +343,32 @@ Findings that do not survive move to the *Unconfirmed* or *Unverified*
 sections of the report. A P0 is never dropped silently, and every drop
 is logged.
 
+### Reviewing against a spec: `spec=`
+
+`spec=docs/plan.md` (several paths joined by `,`) names the plan or spec
+the change was built from. The reviewers never read it. A reviewer that
+has read how the plan says to build the change checks whether it was
+built as planned, not whether it is right.
+
+- **Before the lanes run**, a separate `spec-reader` agent writes a
+  digest of at most 60 lines per spec file: business requirements, acceptance
+  criteria, stated limits and out-of-scope statements, with no steps,
+  file names or chosen designs. Every lane, the consultant and the
+  verifier get that digest as advisory input. The reader also lists the
+  decisions the spec records, each with a verbatim quote, and a script
+  checks every quote against the file. Those decisions go to no reviewer.
+- **After the findings are merged**, the reader compares them with the
+  verified decisions. A finding whose fix or premise goes against one is
+  listed under *Contradicts a recorded decision* with the decision's id,
+  `file:line` and quote. It keeps its severity, is still voted on by the
+  sceptic and is counted in `Totals` (and again as `by-decision`). A P0
+  stays under P0 with the same marker.
+
+The match is a model's judgement; the quote is not. Read the quote next
+to the finding and decide whether the decision still holds. An
+unreadable spec file stops the run. `spec` is not a profile key, and
+`/plan-review` ignores it.
+
 ## The report
 
 - a header with the tier, the `Settings:` line, sources and their status
@@ -355,7 +388,11 @@ is logged.
 - a summary per dimension;
 - the *Unconfirmed*, *Unverified* and *Dropped* sections;
 - *Open questions (ungraded)*: what the dimension agents suspected but
-  could not ground, one line each. They are never verified or counted.
+  could not ground, one line each, most severe consequence first. They
+  are never verified or counted. A question is kept only when it says
+  what breaks if the answer goes the wrong way; the rest, and any claim
+  about what the author did or did not run, go to
+  `findings/questions-dropped.json` in the archive with the reason.
 
 `Totals` always counts every finding, whatever the P2 grouping rolls up.
 
@@ -378,6 +415,8 @@ holds:
 - the prompt each consultant and refuter got, and its attempt logs
   (consultant transcripts, which can include any repo file a model read);
 - findings per stage (`findings/`) and the arbiter's decisions;
+- with `spec=`, `spec/`: the requirements digest the lanes got, the
+  decisions read from the spec, the matches and their quote check;
 - `events.jsonl`, the run's events in time order;
 - `meta.json`: `schema`, `runId`, `createdAt`, `command`, `target`,
   `mode`, `pluginVersion`, `report`, `workDir`, `flags`, `diffHash`,

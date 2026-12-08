@@ -11,6 +11,7 @@ const DRIFT = 5
 const MIN_QUOTE = 10
 const MAX_QUOTE = 2000
 const MAX_FILE = 2 * 1024 * 1024
+const MAX_LINE = 10_000_000
 const SHA_RE = /^[0-9a-f]{40}$/
 
 const fail = (reason) => ({ verified: false, reason, source: null })
@@ -43,7 +44,9 @@ const normalise = (text) => text.split("\n").map((l) => l.trim().replace(/\s+/g,
  * Whether the quote sits in [line − 5, line + 5 + quoteLines − 1], i.e. it starts within ±5 of `line`.
  * A gap in `lines` (outside a hunk) splits the window, so a quote never spans one.
  */
-function inWindow(lines, line, quote) {
+export function inWindow(lines, line, quote) {
+  // Past 2^53 `n++` no longer advances, so an absurd line from a model would loop forever.
+  if (!Number.isSafeInteger(line) || line > MAX_LINE) return false
   const want = normalise(quote)
   const hi = line + DRIFT + quote.split("\n").length - 1
   let run = []

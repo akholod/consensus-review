@@ -48,6 +48,18 @@ test("the repository is clean", () => {
   assert.deepEqual(lint(process.cwd()), [])
 })
 
+red("L2: the spec reader loses its read-only guarantee",
+  ({ edit }) => edit("agents/spec-reader.md", (t) => t.replace(/^disallowedTools: .*\n/m, "")),
+  /agents\/spec-reader\.md:1: L2: review agent has no `disallowedTools`/)
+
+red("L5b: the spec reader invents a severity",
+  ({ edit }) => edit("agents/spec-reader.md", (t) => t + "\nGrade each match `P3`.\n"),
+  /agents\/spec-reader\.md:1: L5b: `P3` is not a severity/)
+
+red("L6: the spec reader is no longer dispatched",
+  ({ edit }) => edit("commands/consensus-review.md", (t) => t.replaceAll("spec-reader", "spec reader")),
+  /L6: no command dispatches `spec-reader`/)
+
 // -------------------------------------------------------------------------------------------
 // L1 — frontmatter
 // -------------------------------------------------------------------------------------------

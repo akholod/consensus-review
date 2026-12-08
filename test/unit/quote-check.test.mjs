@@ -1,6 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { checkCitation, newSideLines, safePath } from "../../scripts/lib/quote-check.mjs"
+import { checkCitation, inWindow, newSideLines, safePath } from "../../scripts/lib/quote-check.mjs"
 import { docDiff } from "../../scripts/plan-input.mjs"
 
 // src/auth.js new side: lines 10..14; lines 11 and 12 are added.
@@ -170,4 +170,10 @@ test("Q9: a workspace root reads through a top-level symlinked checkout; a repos
 
   execFileSync("git", ["init", "-q"], { cwd: ws })
   assert.equal(makeReadHeadFile({ repo: ws, headSha: "worktree" })("api/src/a.js"), null)
+})
+
+test("inWindow: a line no loop can reach is not a match (and returns)", () => {
+  const lines = new Map([[1, "const token = read(user)"]])
+  assert.equal(inWindow(lines, 1, "const token = read(user)"), true)
+  for (const line of [1e20, 10_000_001, Number.NaN]) assert.equal(inWindow(lines, line, "const token = read(user)"), false)
 })

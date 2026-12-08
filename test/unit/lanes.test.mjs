@@ -422,6 +422,47 @@ test("decideSceptic: every sent id gets a decision, whatever the verifier return
   assert.deepEqual(noIds.perFinding, {})
 })
 
+// The severity rule (plan 2026-12-08, U5): a confirmed finding takes the smallest downgrade every
+// cast vote agrees on; one voter without a suggestion, or any other decision, leaves it alone.
+const suggestedFor = (verifier, refuter, lanes = { "codex-refuter": lane("ok") }) =>
+  decideSceptic(lanes, ["F1"], verifier, { "codex-refuter": refuter ? { verdicts: refuter } : null }, GUARDED).perFinding.F1
+
+test("decideSceptic: suggested is the smallest downgrade all cast votes agree on", () => {
+  const p = (verdict, sev) => [ballot("F1", verdict, { suggested_severity: sev })]
+  assert.equal(suggestedFor(p("AGREE", "P2"), p("AGREE", "P2")).suggested, "P2")
+  assert.equal(suggestedFor(p("AGREE", "P2"), p("AGREE", "P1")).suggested, "P1")
+  assert.equal(suggestedFor(p("AGREE", "P2"), p("AGREE", null)).suggested, null)
+  assert.equal(suggestedFor(p("AGREE", "P2"), p("AGREE", "P9")).suggested, null)
+  assert.equal(suggestedFor(p("AGREE", "P2"), p("DISAGREE_CONCERN", "P2")).suggested, "P2")
+  assert.equal(suggestedFor(p("confirmed", "P2"), p("AGREE", "P2")).suggested, "P2")
+})
+
+test("decideSceptic: a hint comes only from the counted vote; a malformed payload casts none", () => {
+  const p0 = [ballot("F1", "AGREE", { suggested_severity: "P0" }), { id: ["F1"], suggested_severity: "P2" }]
+  assert.equal(suggestedFor(p0, [ballot("F1", "AGREE", { suggested_severity: "P2" })]).suggested, "P0")
+  const lanes = { "codex-refuter": lane("ok") }
+  const got = decideSceptic(lanes, ["F1"], [ballot("F1", "AGREE", { suggested_severity: "P2" })], { "codex-refuter": { verdicts: { F1: 1 } } }, GUARDED)
+  assert.deepEqual([got.perFinding.F1.decision, got.perFinding.F1.suggested], ["confirmed", "P2"])
+})
+
+test("decideSceptic: only cast votes count towards suggested; basic mode lets the verifier decide", () => {
+  const verifier = [ballot("F1", "AGREE", { suggested_severity: "P2" })]
+  const failed = suggestedFor(verifier, null, { "codex-refuter": lane("degraded", "degraded (failed: x; failed: x)") })
+  assert.deepEqual([failed.decision, failed.voters, failed.suggested], ["confirmed", "1 of 2", "P2"])
+  assert.equal(decideSceptic({}, ["F1"], verifier, {}, GUARDED).perFinding.F1.suggested, "P2")
+})
+
+test("decideSceptic: a finding that is not confirmed gets no suggested severity", () => {
+  const p2 = { suggested_severity: "P2" }
+  const tied = suggestedFor([ballot("F1", "AGREE", p2)], [ballot("F1", "DISAGREE_EVIDENCE", p2)])
+  assert.deepEqual([tied.decision, tied.suggested], ["unconfirmed", null])
+  const refuted = suggestedFor([ballot("F1", "DISAGREE_EVIDENCE", p2)], [ballot("F1", "DISAGREE_EVIDENCE", p2)])
+  assert.deepEqual([refuted.decision, refuted.suggested], ["refuted", null])
+  // a duplicated verifier vote is no vote: the refuter alone never confirms, so nothing is suggested
+  const dup = suggestedFor([ballot("F1", "AGREE", p2), ballot("F1", "AGREE", p2)], [ballot("F1", "AGREE", p2)])
+  assert.deepEqual([dup.decision, dup.suggested], ["unconfirmed", null])
+})
+
 const FIXTURES = new URL("../fixtures/", import.meta.url).pathname
 const fixture = (name) => readFileSync(join(FIXTURES, name), "utf8")
 

@@ -2,6 +2,34 @@
 
 Full notes for each release: [GitHub releases](https://github.com/akholod/consensus-review/releases).
 
+## Unreleased
+
+Changes that follow from a month of executor triage of real reports (46 reports, 2026-11-09 to 2026-12-07): what executors fixed, what they dropped and why.
+
+- **Changed — severity follows the sceptic voters.** A confirmed finding
+  whose voters all suggest a lower severity takes the highest of those
+  suggestions; the change is logged with the votes. Before, the tally
+  ignored `suggested_severity` and the arbiter decided alone. Applies to
+  `/consensus-review` and `/plan-review`. Votes never raise a severity.
+- **Added — `spec=<path>`.** The lanes get a digest of the spec's
+  requirements and acceptance criteria, never its implementation steps.
+  After the merge, findings are compared with the decisions the spec
+  records; one that contradicts a decision is listed under *Contradicts
+  a recorded decision* with a checked quote, never dropped or re-graded.
+  New agent `spec-reader` (sonnet), new script `scripts/spec.mjs`.
+- **Changed — open questions need a consequence.** A question is kept
+  only when it says what breaks if the answer goes the wrong way; claims
+  about what the author did or did not run are left out. Dropped items
+  go to the archive (`findings/questions-dropped.json`) with the reason,
+  and the report shows the counts. This narrows the "never drop" rule of
+  0.14.1. `findings/questions.json` is now archived too.
+- **Added — same-class sweep.** After a grounded P0/P1 the impact and
+  tests agents, and the consultants, look for the same class of defect
+  at the other sites of the diff and its direct consumers.
+- **Changed — T1 runs the tests lane** when the diff has test files.
+- **Added — `Not run by this review:`** on the report header: the gates
+  no lane ran itself.
+
 ## 0.14.2
 
 A feature spread over several repositories is reviewed as one change: a multi-repo folder, or several PRs, give one diff and one report. Arguments are read more leniently, and `/plan-review` takes a plan from the conversation.

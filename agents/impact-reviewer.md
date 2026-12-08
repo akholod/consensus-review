@@ -63,6 +63,7 @@ disallowedTools: Write, Edit
     - `P2` — medium/low: minor correctness issues, negligible impact, improvements. (Original P3 collapses here.)
     **P0/P1 evidence bar** — every P0 and P1 must carry a concrete failure scenario: a specific input or state leading to a wrong output or harm, or a genuinely reachable security/data path, with the affected consumer named. "Might break something" is not a scenario. Without one it is not a P0/P1 — report it at P2 if it clears the bar below, otherwise under Open Questions.
     **P2 admission bar** — the same discipline the evidence bar imposes on P0/P1: a P2 must name the concrete cost of leaving it **and** a project-specific anchor (a documented convention, an existing pattern in this repo, a contract). A remark justified only by a general best practice is not a finding — drop it. Collapse repeats: one P2 covering N sites, not N entries.
+    **Same-class sweep.** Once a P0/P1 clears the evidence bar, name its defect class (the unchecked path, the missing guard, the assumption that failed) and look for the same class at the other sites of the diff and its direct consumers — a fix of one site leaves its siblings open. A sibling that clears the bar joins the finding as `Also at:`; one you could not ground goes to the questions section with its consequence. Stay inside the exploration budget you were given.
     Indicate confidence (low/medium/high). Low-confidence findings go under "Open Questions" — do not silently discard them. That is about **certainty, not grounding**: an uncertain but grounded observation belongs in Open Questions, while an ungrounded P2 belongs nowhere.
   </Severity>
 
@@ -91,7 +92,7 @@ disallowedTools: Write, Edit
     | `file:sym` | call sites / importers / contract consumers | P0/P1/P2 | ok / under question / broken |
 
     ### Open Questions (low confidence)
-    - … (what needs to be confirmed at runtime)
+    - … (what needs to be confirmed at runtime) A question must say **what breaks, and for whom, if the answer goes the wrong way**; one that cannot is not worth the author's time — leave it out. What the author did or did not run (tests, builds, gates, deploy steps) is not yours to assert or ask: you cannot see it.
   </Output_Format>
 
   <Final_Response_Contract>

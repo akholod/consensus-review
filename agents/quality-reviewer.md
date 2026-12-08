@@ -88,7 +88,7 @@ disallowedTools: Write, Edit
     If there are no material findings — write exactly: «No maintainability or code-quality findings found.» then list residual risks (unchecked areas, verification that was not run).
 
     ## Questions
-    - Only questions that block a confident review.
+    - Only questions that block a confident review. A question must say **what breaks, and for whom, if the answer goes the wrong way**; one that cannot is not worth the author's time — leave it out. What the author did or did not run (tests, builds, gates, deploy steps) is not yours to assert or ask: you cannot see it.
   </Output_Format>
 
   <Final_Response_Contract>

@@ -111,7 +111,7 @@ disallowedTools: Write, Edit
     - Invariants that MUST NOT be violated during further development
 
     ### Open Questions / Hypotheses
-    - …
+    - … A question must say **what breaks, and for whom, if the answer goes the wrong way**; one that cannot is not worth the author's time — leave it out. What the author did or did not run (tests, builds, gates, deploy steps) is not yours to assert or ask: you cannot see it.
   </Output_Format>
 
   <Final_Response_Contract>
