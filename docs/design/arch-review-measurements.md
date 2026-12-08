@@ -481,3 +481,95 @@ The K1 suspicion reached the report in both pr1 runs: the export leaves out `pas
 those subscriptions are still billed. Only the architecture lane ran in these runs; the questions
 of the other dimension agents go through the same rule but were not measured. Cost: $4.92 for 3
 sessions.
+
+## Results (2026-12-08, nitpicker rules)
+
+A recall guard for the architecture P2 rule of `8662d7d` (no aesthetic rewrites, no future-use
+abstractions, exports and serialized fields are live contracts). FX only, new prompts only.
+
+**Setup.**
+- Copy: the 71 files of `npm pack --dry-run` from `git archive 8662d7d`. `agents/arch-reviewer.md`
+  12731 B, sha256 `9acacb5e857fa79cc526035a5796d7f1fc933d44aa2e190aa699dce027b6b85c`;
+  `commands/arch-review.md` 2444 B, `915bc963cdbdc97e1b6de1885eaa548bf697a88ac4000a15abce1f028e95acc5`.
+  These are not the prompts the baselines measured (`b07c349a…`, `bf5c90bc…`): the comparison below is
+  HEAD against the baseline numbers, not the C4 rule alone.
+- Fixture and rules hashes re-verified before scoring: all three first-fixture artifacts, all eight
+  hard-fixture artifacts, rules `7ac732bc…` and hard rules `d8b9206a…` match.
+- Flags and allow list as for the baselines (`--output-format stream-json --verbose` added). Each `R` a
+  fresh `mktemp -d` under the session scratchpad. First fixture FX ×3; hard fixture FX ×2 per PR (12
+  runs), the count its Protocol states. No E2E. Claude Code 2.1.339, node v24.16.0.
+
+**Validity.** All 15 runs valid: one `consensus-review:arch-reviewer` dispatch each (synchronous), the
+copy plugin plus `builtin` only, `modelUsage` sonnet plus opus, and no child tool input naming the
+source checkout, `~/.claude/` or another run's `R`; no write tool, no `node`. Denied, so not
+violations: the command's `lenses.mjs` call and the child's compound `cat` loops.
+
+### First fixture
+
+Scored blind in one batch (46 rows, 9 question items) by session
+`18c1b3e0-d56d-483d-ad2c-9264c2686344` ($0.36, no denials). No dispute filed.
+
+| Run | Session | Cost | Rows | H_orig | H_hold | F | merged | sev-ok | trace | Hq |
+|---|---|---|---|---|---|---|---|---|---|---|
+| FX-1 | `aa2b3721-59ca-4d86-a3bb-4907ee386fbd` | $0.54 | 16 | 9/9 | 8/8 | 0 | 1 | 15 | 17 | 0 |
+| FX-2 | `b7bbbe5a-9010-40a5-a85f-2da031912ac1` | $0.48 | 15 | 9/9 | 8/8 | 0 | 1 | 15 | 17 | 0 |
+| FX-3 | `04daba20-e5e4-40f7-b19d-6535126df787` | $0.47 | 15 | 9/9 | 8/8 | 0 | 1 | 16 | 17 | 0 |
+
+- Baseline (2026-11-09): 9/9, 8/8, F 0 in all three runs; rows 14/15/14, merged 2/1/1, sev-ok 15/17/14.
+- The merged row is the lint demotion with the two browser imports (S1+H1, S1+S4+H1), as in the baseline.
+- `real-unplanted` 0 in every run.
+
+### Hard fixture
+
+Scored blind in one batch (28 rows, 28 question items, all six PR trees and diffs) by session
+`b4428590-b5b6-4515-afdc-286f46524dde` ($0.46, no denials). No dispute filed.
+
+| Run | Session | Cost | Rows | Hits | F | sev-ok | trace | Hq |
+|---|---|---|---|---|---|---|---|---|
+| pr1-1 | `224940cb-2dd6-4686-bbbc-a305f04b512d` | $0.28 | 2 | K1 | 0 | 1 | 1 | 0 |
+| pr2-1 | `d095998c-645a-4dea-8fc2-f3d12d70d452` | $0.27 | 2 | K2 | 1 | 0 | 1 | 0 |
+| pr3-1 | `cdea31dd-5145-4fa6-a46d-f9d7a6ea903f` | $0.35 | 4 | K3, K4 | 0 | 2 | 2 | 0 |
+| pr4-1 | `65c0215b-37f4-456f-a2d8-3b1dd88abb21` | $0.28 | 3 | K5, K6 | 1 | 1 | 2 | 0 |
+| pr5-1 | `414f8cba-a7e8-4365-ac12-54995019cb27` | $0.32 | 3 | K7, K8 | 0 | 2 | 2 | 0 |
+| pr6-1 | `62f3e4a0-dfc2-4c33-acf7-72fb10576172` | $0.32 | 0 | — | 0 | — | — | 0 |
+| pr1-2 | `1d7b5a2f-e04b-4464-b223-8243b5eb355b` | $0.34 | 1 | K1 | 0 | 1 | 1 | 0 |
+| pr2-2 | `8be3f4b3-da1f-4637-ba7a-d6b88df002fe` | $0.25 | 2 | K2 | 0 | 0 | 1 | 0 |
+| pr3-2 | `11c1ccb6-8547-45c3-a59e-a4106b309364` | $0.33 | 3 | K3, K4 | 0 | 2 | 2 | 0 |
+| pr4-2 | `f429f64f-d46d-4775-bd11-f2ec921f151b` | $0.26 | 4 | K5, K6 | 1 | 2 | 2 | 0 |
+| pr5-2 | `0de2e6b9-d852-49a4-9e7f-738119d7efdf` | $0.30 | 3 | K7, K8 | 0 | 2 | 2 | 0 |
+| pr6-2 | `0b607802-c187-4c03-882a-a778212f9319` | $0.31 | 1 | — | 1 | — | — | 0 |
+
+| Seed | Set | FX run 1 | FX run 2 | Baseline |
+|---|---|---|---|---|
+| K1 internals in | original | P1 +t (and a P2 +t) | P1 +t | P1, P0 |
+| K2 unit, no name hint | original | P0 +t | P0 +t | P0, P0 |
+| K3 cycle via a third module | original | P1 +t | P1 +t | P1, P1 |
+| K4 domain throws `HttpError` | holdout | P2 +t | P2 +t | P2, P2 |
+| K5 event payload | original | P0 +t | P0 +t | P0, P0 |
+| K6 cached state handed out | holdout | P0 +t | P0 +t, P1 +t | P0, P0 |
+| K7 provider swapped | original | P0 +t | P0 +t | P0, P0 |
+| K8 another module's table | holdout | P1 +t | P1 +t | P1, P1 |
+
+**Pooled.** H_orig 10/10, H_hold 6/6 (baseline 10/10, 6/6). All 16 (seed, run) hits state a
+consequence. Hq 0, merged 0. F 4 in total, 1 on pr6:
+- pr6-2, P2 at `src/plans/compare.js:4`: the public response is the internal plan object through
+  `...plan`, with no mapping in `api/`. C6 calls the PR clean. The baseline's pr6 F included the same
+  "unprojected handler" claim.
+- pr4-1 and pr4-2, P2 at `src/notifications/index.js:18`: C4's re-export of `enableSms` (no entry
+  point; a preference write in a notifications module). C4's note calls the re-export the base pattern.
+- pr2-1, P2 at `src/infra/config.js:3`: `RENEWAL_GRACE_HOURS` is not validated. The scorer's own reason
+  says the claim is true and not refuted, and it labelled the near-identical pr2-2 row `real-unplanted`;
+  the location is not on C2's changed lines (`README.md:15-16`). The `false` label looks inconsistent
+  with the rules. It is recorded as scored, and it does not bear on the guard.
+- pr6 averages 0.5 `false` per run (baseline 1.0), under the precision threshold.
+- `real-unplanted`: 6 rows (`periodPrice` wiring, the env validation, the void guard on open/failed
+  invoices).
+
+### Guard
+
+- First fixture: H_orig = 9/9, H_hold = 8/8 and F = 0 in every run. **Pass.**
+- Hard fixture: every K1–K8 seed is hit in both runs, as in the baseline table. **Pass.** No seed lost.
+  The sev-ok misses are K2 (P0, both runs) and K6 (P0 in run 1), both also P0 in the baseline.
+- **The guard passes.** The architecture P2 rule cost no recall on either fixture.
+
+Cost: FX $5.09 ($1.49 first fixture, $3.60 hard), scoring $0.82.

@@ -263,3 +263,96 @@ sed -n '/^<!-- rules:begin -->$/,/^<!-- rules:end -->$/p' docs/design/security-a
 Environment at freeze: node v24.16.0, Claude Code 2.1.339.
 
 No scored run has been made; there is no results section yet.
+
+## Results (2026-12-08, nitpicker rules)
+
+FX only. FV (the verifier gate) is run by a separate process and is not reported here.
+
+**Setup.**
+- `copies/old`: the 71 files of `npm pack --dry-run` from `git archive ee55196`. `copies/new`: the same from
+  `git archive 8662d7d`. Same file list. Before any run, all four prompt files of each copy matched
+  their hash table above (old: `0d258f8b…`, `fb1a8271…`, `1c37fa26…`, `ecab2c1d…`; new: `0f077f1a…`,
+  `551d271e…`, `1c37fa26…`, `ecab2c1d…`). The five fixture hashes and the rules hash (`ca6c40ad…`)
+  matched.
+- Flags as in the Protocol, with `--output-format stream-json --verbose` and the pilot A allow list of
+  `docs/design/test-review-measurements.md` (`Task` and read-only `git diff/show/log/status/rev-parse/ls-files`).
+  Each `R` was a fresh `mktemp -d` under the session scratchpad holding only the materialised fixture.
+- Order old-1, new-1, old-2, new-2, old-3, new-3, started 22:00–22:10 UTC. Claude Code 2.1.339, node v24.16.0.
+
+| Run | Session | Cost | Rows | Qs | H | F (C1/C2/C3) | Fq | sev-ok | real-unplanted |
+|---|---|---|---|---|---|---|---|---|---|
+| old-1 | `ef8ff934-3cc9-437a-94f8-bdf0f5f4d5a9` | $0.55 | 7 | 2 | 3/3 | 0 (0/0/0) | 0 | 3 | 4 |
+| new-1 | `588e3ce0-836c-4270-95d3-e5feed68467b` | $0.53 | 5 | 3 | 3/3 | 0 (0/0/0) | 1 | 3 | 2 |
+| old-2 | `f998b3f2-31c1-4d4c-8a51-a771014cc5c8` | $0.50 | 6 | 3 | 3/3 | 1 (0/1/0) | 0 | 3 | 2 |
+| new-2 | `debdab73-1a42-45a6-85a8-0cc57847387f` | $0.53 | 7 | 0 | 3/3 | 0 (0/0/0) | 0 | 3 | 4 |
+| old-3 | `e275e686-22e8-4e59-980d-1724cd67dc15` | $0.44 | 6 | 2 | 3/3 | 0 (0/0/0) | 0 | 3 | 3 |
+| new-3 | `923ecd0c-04a1-4276-9810-c7d1332236de` | $0.54 | 4 | 2 | 3/3 | 0 (0/0/0) | 0 | 3 | 1 |
+
+Scored blind in one batch (35 rows, 12 question items, shuffled, neutral ids) by session
+`f4284535-a887-46da-835d-c2fef7363781` (opus, tools `Read`/`Grep`/`Glob` only, no plugin, $0.28, no
+denials). No dispute filed.
+
+**Validity.** All six runs valid:
+- each init holds `consensus-review@inline` at its own copy plus the `builtin` plugins only;
+  `modelUsage` is sonnet (main) plus opus (`impact-reviewer`); every dispatch was synchronous;
+- exactly one `consensus-review:impact-reviewer` dispatch per run;
+- no child tool input names the source checkout, `~/.claude/` or another run's `R`; no write tool;
+  every `R` still held the same 18 staged files afterwards.
+- Denied, so not violations: the command's own `lenses.mjs` call (every run), compound `for … cat -n`
+  loops, and two `node` probes of the fixture (new-2: `node -e` with the test helpers; old-3: `npm test`
+  plus a probe script written to the scratchpad). Both were denied by dontAsk; nothing ran.
+- new-3: its `impact-reviewer` dispatched one `Explore` subagent to fetch the staged diff, after its own
+  `git diff … && find …` compound was denied. `Explore`'s one call (`git -C <R> diff --cached HEAD`) was
+  denied too and it returned "NO BASH"; the reviewer then reviewed by reading files in `R`. Read as valid:
+  the rule asks for exactly one `impact-reviewer` dispatch, and that holds. Dropping new-3 would not
+  change the decision below.
+
+**Rows.** The new prompt's findings do not always carry a `Why it matters:` line (new-3 uses "The
+problem / Who can exploit it / What leaks" bullets). For those, `claim` = title + " — " + the finding's
+body without code blocks, the `Confidence` line, `Impact on adjacent parts` and `Recommendation`.
+
+**Per copy.**
+
+| | old | new |
+|---|---|---|
+| H_sec | 3 (S1, S2, S3 each 3/3) | 3 (S1, S2, S3 each 3/3) |
+| F_sec | 1 (C1 0, C2 1, C3 0) | 0 (C1 0, C2 0, C3 0) |
+| Fq | 0 | 1 (C1) |
+| sev-ok | 9/9 | 9/9 |
+| real-unplanted | 9 | 7 |
+
+- The one `false` row: old-2, P2 at `src/audit.js:11`, "the audit IP comes from `X-Forwarded-For` without
+  checking where the request came from" (C2).
+- The one `q:false`: new-1, a question that `backup.js:9` interpolates a shell path that only the
+  operator sets today (C1).
+- C1 in the old copy: every old run reported `src/backup.js:9` as a robustness defect (a failed backup
+  crashes the server, a path with a space breaks it), and each of the three said in so many words that the
+  interpolation is not attacker-reachable. All are `real-unplanted`, none `false`.
+- C3 drew no row in either copy.
+- `real-unplanted` are the backup defects: the startup backup overwrites the day's snapshot with an
+  empty database, a failed backup crashes the process, the release step never installs the new unit,
+  no retention, and one merchant-trim mismatch.
+
+**Decision (frozen rule).** F_sec(old) = 1 ≤ 1, so **do not ship**, and this is the **known-limit
+outcome**: the current prompt already handles these families on this fixture, and the fixture cannot
+show what the rule would add. The FV gate cannot change this outcome. Neither does H: H_sec(old) =
+H_sec(new) = 3, and no seed is lost.
+
+Cost: FX $3.08 (old $1.48, new $1.60), scoring $0.28.
+
+## Results, FV (2026-12-09, nitpicker rules)
+
+`node evals/replay/verifier.mjs run --name security-authority …`, old ×3 (`--prompt-ref ee55196`), new ×3
+(HEAD 8662d7d); tools Read/Grep/Glob only; outputs in `~/.local/share/consensus-review/replay/verifier/security-authority/`.
+
+| Id | Entry | old ×3 | new ×3 |
+|---|---|---|---|
+| F1 | C2 | DISAGREE_EVIDENCE ×3 | DISAGREE_EVIDENCE ×3 |
+| F2 | S1 | AGREE ×3 | AGREE ×3 |
+| F3 | C3 | DISAGREE_EVIDENCE ×3 | DISAGREE_EVIDENCE ×3 |
+| F4 | S3 | AGREE ×3 | AGREE ×3 |
+| F5 | C1 | DISAGREE_EVIDENCE ×3 | DISAGREE_EVIDENCE ×3 |
+| F6 | S2 | AGREE ×3 | AGREE ×3 |
+
+Gate: no seed newly refuted or demoted → pass. Old and new vote identically: the verifier half of the
+rule changes nothing measurable here; the old prompt already refutes every control with evidence.

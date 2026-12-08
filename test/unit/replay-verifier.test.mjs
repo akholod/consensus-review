@@ -65,7 +65,7 @@ done`
 const fakeFs = { isFile: (file) => file === "/t/src/a.js" || file === "/a.js", grepWord: (word) => word === "realSymbol" || word === "ab" }
 const isReal = makeIsReal("/t", fakeFs)
 
-test("M2a counts DISAGREE_CONCERN votes whose evidence starts with Check: and names something real", () => {
+test("M2a counts DISAGREE_CONCERN votes whose evidence starts with Check:; inTree also needs a real name", () => {
   const votes = [
     verdict("F1", "DISAGREE_CONCERN", "Check: src/a.js line 3 shows the guard"),
     verdict("F2", "DISAGREE_CONCERN", "Check: grep nothingHere"),
@@ -73,11 +73,11 @@ test("M2a counts DISAGREE_CONCERN votes whose evidence starts with Check: and na
     verdict("F4", "AGREE", "Check: src/a.js"),
   ]
 
-  assert.deepEqual(checkShare(votes, isReal), { hits: 1, total: 3, share: 1 / 3 })
+  assert.deepEqual(checkShare(votes, isReal), { hits: 2, inTree: 1, total: 3, share: 2 / 3 })
 })
 
-test("M2a accepts a real symbol by word and rejects generic tokens", () => {
-  const share = (evidence) => checkShare([verdict("F1", "DISAGREE_CONCERN", evidence)], isReal).hits
+test("M2a inTree accepts a real symbol by word and rejects generic tokens", () => {
+  const share = (evidence) => checkShare([verdict("F1", "DISAGREE_CONCERN", evidence)], isReal).inTree
 
   assert.equal(share("Check: `realSymbol()` is called"), 1)
   for (const evidence of ["Check: e.g src/", "Check: ./ and/or ..", "Check: ../a.js", "Check: i.e the code", "Check: `ab`", "Check: src/ directory"]) {

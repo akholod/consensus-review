@@ -182,7 +182,7 @@ One brief for the consultants in `consultants.json` (the dimension agents get th
 - **Only the applicable dimensions** from `DIMS`, each with a short rubric (1–3 lines of essence):
   - *architecture* — layer/module boundaries, abstraction leakage, paradigm fit, complexity manageability (essential vs accidental).
   - *quality* — project conventions, duplication/reuse, AI-slop, contract alignment in production code, scope control.
-  - *impact* — correctness, regressions and effect on adjacent/dependent parts, security, migration/deploy safety. A security finding names the attacker and what they gain across a real trust boundary (data, actions or availability); an attack through an environment variable, config value, local socket, file path or a header set by a documented proxy that already requires authority equal to the claimed impact is not a vulnerability.
+  - *impact* — correctness, regressions and effect on adjacent/dependent parts, security, migration/deploy safety.
   - *tests* — whether tests protect critical behavior, missing scenarios, mock/fixture correctness, test layering.
     - The core question, per assertion: if the line it covers were broken, would this assertion turn red? If none would, the test protects nothing there.
     - A P0/P1 on a test gives a named mutant as `failure_scenario` (`path:line`, the edit, the test that stays green), found by reading, not by running tests; a test that enshrines a defect gives the source, the value it requires and the value asserted instead.

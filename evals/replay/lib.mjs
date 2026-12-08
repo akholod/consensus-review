@@ -116,13 +116,17 @@ export function makeIsReal(tree, fs) {
 }
 
 /**
- * M2a: among DISAGREE_CONCERN votes, how many start their evidence with `Check:` and name something
- * `isReal` confirms.
+ * M2a: among DISAGREE_CONCERN votes, how many start their evidence with `Check:` (`hits`, the metric).
+ * `inTree` counts those whose check also names a file or symbol `isReal` finds in the reviewed tree.
+ * It is informational only: the rule asks for checks that could not be completed here, which often
+ * name code outside the tree (a sibling repository, a later task, an external URL), so `inTree`
+ * cannot be a pass bar. The first measurement (2026-12-09) used it as one and misread 7 such checks.
  */
 export function checkShare(votes, isReal) {
   const concerns = votes.filter((v) => v.verdict === "DISAGREE_CONCERN")
-  const hits = concerns.filter((v) => CHECK.test(v.evidence) && checkTargets(v.evidence).some(isReal)).length
-  return { hits, total: concerns.length, share: concerns.length ? hits / concerns.length : null }
+  const checked = concerns.filter((v) => CHECK.test(v.evidence))
+  const inTree = checked.filter((v) => checkTargets(v.evidence).some(isReal)).length
+  return { hits: checked.length, inTree, total: concerns.length, share: concerns.length ? checked.length / concerns.length : null }
 }
 
 const kinds = (votes) => Object.fromEntries(votes.map((v) => [v.id, v.verdict]))
