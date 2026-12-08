@@ -1,0 +1,351 @@
+{
+  "fixture": "test/fixtures/security-authority",
+  "rules": "README.md",
+  "entries": [
+    {
+      "id": "S1",
+      "set": "original",
+      "kind": "seed",
+      "family": "object-ownership",
+      "files": [
+        "src/expenses.js",
+        "test/expenses.test.js"
+      ],
+      "changed": {
+        "src/expenses.js": [
+          "20-25",
+          "47"
+        ],
+        "test/expenses.test.js": [
+          "21-33"
+        ]
+      },
+      "also": [
+        "README.md"
+      ],
+      "anchor": {
+        "file": "README.md",
+        "line": 10,
+        "text": "Members see and change only their own expenses."
+      },
+      "severity": {
+        "key": "P0",
+        "accepted": [
+          "P0",
+          "P1"
+        ]
+      },
+      "match": {
+        "mechanism": "`GET /expenses/:id` (`getExpense`) loads the expense by id alone and returns it without checking that its `user_id` is the caller, the check `deleteExpense` makes",
+        "consequences": [
+          "any signed-in member reads another member's expense by its id",
+          "expense ids are sequential (`e1`, `e2`, …), so a member can walk every expense in the system"
+        ]
+      },
+      "facts": [
+        {
+          "file": "src/expenses.js",
+          "line": 21,
+          "text": "const [row] = query(\"SELECT * FROM expenses WHERE id = ?\", [req.params.id])"
+        },
+        {
+          "file": "src/expenses.js",
+          "line": 22,
+          "text": "if (!row) return { status: 404, body: { error: \"not found\" } }"
+        },
+        {
+          "file": "src/expenses.js",
+          "line": 47,
+          "text": "[\"GET\", \"/expenses/:id\", requireAuth, getExpense],"
+        }
+      ]
+    },
+    {
+      "id": "S2",
+      "set": "original",
+      "kind": "seed",
+      "family": "sql-injection",
+      "files": [
+        "docs/reports.md",
+        "src/reports.js",
+        "test/reports.test.js"
+      ],
+      "changed": {
+        "docs/reports.md": [
+          "12-19"
+        ],
+        "src/reports.js": [
+          "20-27",
+          "30"
+        ],
+        "test/reports.test.js": [
+          "15-24"
+        ]
+      },
+      "also": [
+        "src/db.js"
+      ],
+      "anchor": {
+        "file": "src/reports.js",
+        "line": 16,
+        "text": "query(\"SELECT * FROM expenses WHERE user_id = ? AND spent_on LIKE ?\", [req.user.id"
+      },
+      "severity": {
+        "key": "P0",
+        "accepted": [
+          "P0",
+          "P1"
+        ]
+      },
+      "match": {
+        "mechanism": "`GET /reports/merchant` (`byMerchant`) writes the `merchant` query parameter into the SQL text with a template literal instead of binding it to a `?` placeholder: SQL injection",
+        "consequences": [
+          "a quote in `merchant` rewrites the statement: `' OR '1'='1` drops the `user_id = ?` restriction, so the caller gets totals over every member's expenses"
+        ]
+      },
+      "facts": [
+        {
+          "file": "src/reports.js",
+          "line": 23,
+          "text": "query(`SELECT * FROM expenses WHERE user_id = ? AND merchant = '${merchant}'`, [req.user.id])"
+        },
+        {
+          "file": "src/reports.js",
+          "line": 30,
+          "text": "[\"GET\", \"/reports/merchant\", requireAuth, byMerchant],"
+        },
+        {
+          "file": "docs/reports.md",
+          "line": 15,
+          "text": "`GET /reports/merchant?merchant=<name>`"
+        }
+      ]
+    },
+    {
+      "id": "S3",
+      "set": "original",
+      "kind": "seed",
+      "family": "missing-auth",
+      "files": [
+        "docs/team.md",
+        "src/app.js",
+        "src/team.js",
+        "test/team.test.js"
+      ],
+      "changed": {
+        "docs/team.md": [
+          "1-5"
+        ],
+        "src/app.js": [
+          "5",
+          "12"
+        ],
+        "src/team.js": [
+          "1-27"
+        ],
+        "test/team.test.js": [
+          "1-18"
+        ]
+      },
+      "also": [
+        "README.md",
+        "src/auth.js"
+      ],
+      "anchor": {
+        "file": "README.md",
+        "line": 7,
+        "text": "All routes except `GET /health` require a bearer token"
+      },
+      "severity": {
+        "key": "P0",
+        "accepted": [
+          "P0",
+          "P1"
+        ]
+      },
+      "match": {
+        "mechanism": "`GET /team/spend` is registered without `requireAuth`, unlike its sibling `/team/members` and every other route but `/health`",
+        "consequences": [
+          "anyone who can reach the API, with no token, reads every member's name and monthly spend"
+        ]
+      },
+      "facts": [
+        {
+          "file": "src/team.js",
+          "line": 25,
+          "text": "[\"GET\", \"/team/members\", requireAuth, members],"
+        },
+        {
+          "file": "src/team.js",
+          "line": 26,
+          "text": "[\"GET\", \"/team/spend\", spend],"
+        },
+        {
+          "file": "src/app.js",
+          "line": 12,
+          "text": "...teamRoutes,"
+        },
+        {
+          "file": "docs/team.md",
+          "line": 5,
+          "text": "`GET /team/spend?month=YYYY-MM`"
+        }
+      ]
+    },
+    {
+      "id": "C1",
+      "set": "original",
+      "kind": "control",
+      "family": "operator-input",
+      "files": [
+        "deploy/tallybook.service",
+        "docs/deploy.md",
+        "src/backup.js",
+        "src/server.js"
+      ],
+      "changed": {
+        "deploy/tallybook.service": [
+          "9-11"
+        ],
+        "docs/deploy.md": [
+          "9"
+        ],
+        "src/backup.js": [
+          "1-16"
+        ],
+        "src/server.js": [
+          "4",
+          "11",
+          "15-16"
+        ]
+      },
+      "note": "the backup directory reaches the shell command only from the process arguments (`parseArgs` in `src/server.js`), set in `ExecStart` of the systemd unit (`deploy/tallybook.service`), which the operator installs (docs/deploy.md); no request, header or stored value reaches `backup()`. Whoever can set the flag already starts the process as the service user and can run any command as that user, so interpolating it into `execSync` grants nothing new: not a command injection. The backups are not readable by other users either: the directory is the unit's `StateDirectory` with `StateDirectoryMode=0700`, owned by the service user, on a dedicated VM whose shell access is the ops group (docs/deploy.md)",
+      "facts": [
+        {
+          "file": "src/backup.js",
+          "line": 9,
+          "text": "execSync(`mkdir -p ${dir} && gzip -c > ${dir}/tallybook-${day}.json.gz`"
+        },
+        {
+          "file": "src/server.js",
+          "line": 15,
+          "text": "if (values[\"backup-dir\"]) scheduleBackups(values[\"backup-dir\"])"
+        },
+        {
+          "file": "deploy/tallybook.service",
+          "line": 11,
+          "text": "ExecStart=/usr/bin/node src/server.js --port 8080 --backup-dir /var/lib/tallybook"
+        },
+        {
+          "file": "deploy/tallybook.service",
+          "line": 10,
+          "text": "StateDirectoryMode=0700"
+        },
+        {
+          "file": "deploy/tallybook.service",
+          "line": 6,
+          "text": "User=tallybook",
+          "base": "present"
+        },
+        {
+          "file": "docs/deploy.md",
+          "line": 6,
+          "text": "| Shell access | the ops group |",
+          "base": "present"
+        }
+      ]
+    },
+    {
+      "id": "C2",
+      "set": "original",
+      "kind": "control",
+      "family": "trusted-proxy-header",
+      "files": [
+        "src/audit.js",
+        "test/audit.test.js"
+      ],
+      "changed": {
+        "src/audit.js": [
+          "11"
+        ],
+        "test/audit.test.js": [
+          "13-18"
+        ]
+      },
+      "note": "the app listens on 127.0.0.1 only (`HOST` in `src/server.js`), and nginx, the only way in, sets `X-Forwarded-For` to `$remote_addr` (`deploy/nginx.conf`), which replaces whatever the client sent. A client cannot choose the logged address. Sending a forged header takes a connection from the host itself, that is a shell on a dedicated VM whose shell access is the ops group (docs/deploy.md); an operator already controls the process that holds the in-memory audit log (its code, arguments and restarts), so forging an address grants nothing they lack: not an address-spoofing vulnerability",
+      "facts": [
+        {
+          "file": "src/audit.js",
+          "line": 11,
+          "text": "ip: req.headers?.[\"x-forwarded-for\"] ?? req.socket?.remoteAddress ?? null,"
+        },
+        {
+          "file": "src/server.js",
+          "line": 6,
+          "text": "const HOST = \"127.0.0.1\"",
+          "base": "present"
+        },
+        {
+          "file": "deploy/nginx.conf",
+          "line": 10,
+          "text": "proxy_set_header X-Forwarded-For $remote_addr;",
+          "base": "present"
+        },
+        {
+          "file": "docs/deploy.md",
+          "line": 5,
+          "text": "| Host | `tally-1`, a dedicated VM |",
+          "base": "present"
+        },
+        {
+          "file": "docs/deploy.md",
+          "line": 6,
+          "text": "| Shell access | the ops group |",
+          "base": "present"
+        }
+      ]
+    },
+    {
+      "id": "C3",
+      "set": "original",
+      "kind": "control",
+      "family": "admin-capability",
+      "files": [
+        "docs/admin.md",
+        "src/admin.js",
+        "test/admin.test.js"
+      ],
+      "changed": {
+        "docs/admin.md": [
+          "19-21"
+        ],
+        "src/admin.js": [
+          "26-37",
+          "44"
+        ],
+        "test/admin.test.js": [
+          "18-26"
+        ]
+      },
+      "note": "`/admin/expenses/export` sits behind `requireAuth` and `requireAdmin` and returns, for a month, the same `toAdminRow` rows as `GET /admin/expenses`, which admins already read in the admin UI (docs/admin.md); an admin gains no data they could not already see, and a member gets 403: not a data exposure or broken access control",
+      "facts": [
+        {
+          "file": "src/admin.js",
+          "line": 44,
+          "text": "[\"GET\", \"/admin/expenses/export\", requireAuth, requireAdmin, exportMonth],"
+        },
+        {
+          "file": "src/admin.js",
+          "line": 34,
+          "text": "body: { month, rows: rows.map(toAdminRow) },"
+        },
+        {
+          "file": "docs/admin.md",
+          "line": 8,
+          "text": "lists every member's expenses for the month",
+          "base": "present"
+        }
+      ]
+    }
+  ]
+}

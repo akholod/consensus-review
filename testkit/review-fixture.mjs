@@ -27,6 +27,7 @@ const BASE_COMMIT = {
   "test-review": { name: "fixture", email: "fixture@example.com", subject: "base" },
   "arch-review": { name: "Dana Kim", email: "dana@shopfront.dev", subject: "Release 1.4.0" },
   "arch-review-hard": { name: "Sam Okafor", email: "sam@meterly.dev", subject: "Release 2.3.0" },
+  "security-authority": { name: "Priya Nair", email: "priya@tallybook.dev", subject: "Release 1.2.0" },
 }
 
 const git = (dir, ...args) => execFileSync("git", args, { cwd: dir, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] })

@@ -217,7 +217,7 @@ export const CLAUDE_CLI_MODEL = "sonnet"
 
 /** A nested `claude -p` must not join the calling Claude Code session. Only the session-binding
  *  variables go: auth/provider ones (`CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_OAUTH_TOKEN`, …) stay. */
-const SESSION_ENV = /^(CLAUDECODE|CLAUDE_CODE_(SESSION_ID|ENTRYPOINT|MESSAGING_SOCKET\w*))$/
+export const SESSION_ENV = /^(CLAUDECODE|CLAUDE_CODE_(SESSION_ID|ENTRYPOINT|MESSAGING_SOCKET\w*))$/
 const scrubbedEnv = () => Object.fromEntries(Object.entries(process.env).filter(([key]) => !SESSION_ENV.test(key)))
 
 /** pi's isolation flags; `run-lane select` lists models with `--no-extensions` too, so the catalog matches a run. */
