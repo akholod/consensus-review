@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { addCase, diffPrefixes, draftKey, keyErrors, materialize } from "../../evals/corpus/lib.mjs"
+import { addCase, blindRows, compareRuns, diffPrefixes, draftKey, keyErrors, labelErrors, materialize, parseReport, patchBlobs, tally } from "../../evals/corpus/lib.mjs"
 
 const finding = (id, over = {}) => ({
   id, title: `title ${id}`, file: `src/${id}.js`, line: "10-12", dimension: "impact", failure_scenario: `scenario ${id}`, ...over,
@@ -209,4 +209,258 @@ test("draftKey joins a row without an id to its finding by file and line", () =>
   const rows = [row("", { location: "src/F2.js:10-12" }), row("", { location: "src/F1.js:99" })]
 
   assert.deepEqual(draftKey([finding("F1"), finding("F2")], rows).map((entry) => entry.id), ["F2"])
+})
+
+const REPORT = [
+  "# Consensus Review — uncommitted in /work/shop",
+  "Totals: P0=0 P1=1 P2=2",
+  "## P0",
+  "## P1",
+  "### F1 — Late enroll revokes the token `x`  `src/store.ts:169-170`  [codex]  (impact/correctness), survived sceptic (verifier: AGREE)",
+  "Risk: the agent loses access.",
+  "",
+  "Fix: check the order.",
+  "## P2",
+  "### F9. Labels are not in the hash  `src/map.ts:88`  [claude|codex]  (architecture/correctness)",
+  "",
+  "- Test placement ×2 — `test/a.test.ts:110-187`, `test/b.test.ts:3`: slow tests in the unit project. (confidence: low) [F13]",
+  "### An entry in an unexpected shape",
+  "## Dimension summary",
+  "### not a finding  `src/x.ts:1`  [claude]  (impact/correctness)",
+  "## Contradicts a recorded decision",
+  "### P1 F4 — Retries are unbounded  `src/retry.ts:7`  [claude]  (impact/correctness)",
+  "## Unconfirmed (single-source)",
+  "### F2 — Duplicate snapshot keeps the window open (P1 → unconfirmed)  `src/store.ts:158`  [codex]  (impact/correctness), unconfirmed (verifier: CONCERN)",
+  "The window stays open. Reason it stays unconfirmed: a tie.",
+  "- verifier: the claim is true but old",
+  "**Fix:** close it.",
+  "## Open questions (ungraded)",
+  "- **tests:** is the boundary covered?",
+  "- **impact:** `src/store.ts:158`: a late retry may revoke a live token",
+  "## Dropped / Downgraded (sceptic)",
+  "- F2 P1 → Unconfirmed",
+  "### F7 not a row either  `src/y.ts:2`  [claude]  (tests/tests)",
+].join("\n")
+
+test("parseReport reads the entries of P0–P2 and the parked sections, and the open questions", () => {
+  const { rows, questions } = parseReport(REPORT)
+
+  assert.deepEqual(rows, [
+    { n: 1, id: "F1", section: "P1", severity: "P1", location: "src/store.ts:169-170", sources: ["codex"],
+      claim: "Late enroll revokes the token `x`\nRisk: the agent loses access.\nFix: check the order." },
+    { n: 2, id: "F9", section: "P2", severity: "P2", location: "src/map.ts:88", sources: ["claude", "codex"], claim: "Labels are not in the hash" },
+    { n: 3, id: "F13", section: "P2", severity: "P2", location: "test/a.test.ts:110-187", sources: [],
+      claim: "Test placement ×2 — `test/a.test.ts:110-187`, `test/b.test.ts:3`: slow tests in the unit project. (confidence: low) [F13]" },
+    { n: 4, id: null, section: "P2", severity: "P2", location: "", sources: [], claim: "An entry in an unexpected shape" },
+    { n: 5, id: "F4", section: "decision", severity: "P1", location: "src/retry.ts:7", sources: ["claude"], claim: "Retries are unbounded" },
+    { n: 6, id: "F2", section: "unconfirmed", severity: null, location: "src/store.ts:158", sources: ["codex"],
+      claim: "Duplicate snapshot keeps the window open (P1 → unconfirmed)\nThe window stays open. Reason it stays unconfirmed: a tie.\n- verifier: the claim is true but old\n**Fix:** close it." },
+  ])
+  assert.deepEqual(questions, [
+    { n: 1, text: "**tests:** is the boundary covered?" },
+    { n: 2, text: "**impact:** `src/store.ts:158`: a late retry may revoke a live token" },
+  ])
+})
+
+const seed = (id, origin, key, over = {}) => ({ id, kind: "seed", origin, status: "verified", severity: { key, accepted: key === "P1" ? ["P0", "P1", "P2"] : ["P1", "P2"] }, ...over })
+const KEY = { entries: [
+  seed("S1", "found", "P1"), seed("S2", "found", "P2"), seed("S3", "missed", "P2"), seed("S4", "missed", "P1"), seed("S5", "found", "P2"),
+  seed("S6", "missed", "P1", { status: "draft" }),
+  { id: "C1", kind: "control", origin: "found", status: "verified" },
+  { id: "C2", kind: "control", origin: "found", status: "verified" },
+] }
+const label = (n, kind, ids = []) => ({ n, label: kind, ids, trace: true, reason: "" })
+
+test("tally places each seed by where the review put it and counts rows by label", () => {
+  const report = parseReport(REPORT)
+  const labels = {
+    rows: [label(1, "hit", ["S1", "S2"]), label(2, "control", ["C1"]), label(3, "refuted"), label(4, "other"), label(5, "other"), label(6, "hit", ["S3"])],
+    questions: [{ n: 1, ids: [] }, { n: 2, ids: ["S3", "S4"] }],
+  }
+
+  const { entries, totals } = tally(KEY, report, labels)
+
+  assert.deepEqual(entries.map((entry) => [entry.id, entry.outcome, entry.severityOk]), [
+    ["S1", "reported", true], // row 1 is a P1; S1 accepts P0–P2
+    ["S2", "reported", true], // the same row; S2 accepts P1–P2
+    ["S3", "parked", null], // only the Unconfirmed row hits it; the question does not outrank that
+    ["S4", "question", null],
+    ["S5", "absent", null],
+    ["C1", "reported", null],
+    ["C2", "absent", null],
+  ])
+  assert.deepEqual(totals, {
+    found: { reported: 2, absent: 1 }, missed: { parked: 1, question: 1 }, controlsReported: 1,
+    rows: { hit: 2, control: 1, refuted: 1, other: 2 }, gradedRows: 5, gradedRefuted: 1,
+  })
+})
+
+test("tally marks a severity outside the accepted band and treats an unlabelled row as other", () => {
+  const report = parseReport(REPORT.replace("## P1\n### F1", "## P0\n### F1").replace("## P0\n## P0", "## P0"))
+  const key = { entries: [seed("S2", "found", "P2")] }
+
+  const { entries, totals } = tally(key, report, { rows: [label(1, "hit", ["S2"])], questions: [] })
+
+  assert.deepEqual(entries.map((entry) => [entry.outcome, entry.severityOk]), [["reported", false]]) // reported as P0; S2 accepts P1–P2
+  assert.deepEqual(totals.rows, { hit: 1, control: 0, refuted: 0, other: 5 })
+})
+
+const scored = (startedAt, outcomes, over = {}) => ({
+  run: { case: "c1", label: "baseline", valid: true, startedAt, costUsd: 4, seconds: 600, ...over },
+  score: {
+    rules: "h1", totals: { gradedRows: 10, gradedRefuted: 1, controlsReported: 0 },
+    entries: [
+      { id: "S1", kind: "seed", origin: "found", severity: "P1", outcome: outcomes[0] },
+      { id: "S2", kind: "seed", origin: "found", severity: "P2", outcome: outcomes[1] },
+      { id: "M1", kind: "seed", origin: "missed", severity: "P1", outcome: outcomes[2] },
+      { id: "C1", kind: "control", origin: "found", severity: null, outcome: "absent" },
+    ],
+  },
+})
+
+test("compareRuns lines up each seed across the valid runs, oldest first, and averages recall per origin", () => {
+  const block = compareRuns([
+    scored("2026-12-09T12:00:00Z", ["reported", "absent", "question"], { costUsd: 6, seconds: 1200 }),
+    scored("2026-12-09T10:00:00Z", ["reported", "reported", "absent"]),
+    scored("2026-12-09T11:00:00Z", ["absent", "absent", "absent"], { valid: false, costUsd: 100 }),
+  ])
+
+  assert.deepEqual(block.seeds, [
+    { id: "S1", origin: "found", severity: "P1", outcomes: ["reported", "reported"], reported: 2 },
+    { id: "S2", origin: "found", severity: "P2", outcomes: ["reported", "absent"], reported: 1 },
+    { id: "M1", origin: "missed", severity: "P1", outcomes: ["absent", "question"], reported: 0 },
+  ])
+  assert.deepEqual(block.recall, {
+    found: { total: 2, mean: 0.75, stable: 1, never: 0 }, // S1 in 2 of 2, S2 in 1 of 2
+    missed: { total: 1, mean: 0, stable: 0, never: 1 },
+  })
+  assert.deepEqual([block.runs, block.valid, block.costUsd, block.seconds, block.gradedRows, block.refuted], [3, 2, 5, 900, 10, 2])
+})
+
+test("compareRuns has nothing to say when no run is valid", () => {
+  assert.equal(compareRuns([scored("2026-12-09T10:00:00Z", ["absent", "absent", "absent"], { valid: false })]), null)
+})
+
+test("tally counts a finding under Contradicts a recorded decision as reported at its own severity", () => {
+  const { entries } = tally({ entries: [seed("S2", "found", "P2")] }, parseReport(REPORT), { rows: [label(5, "hit", ["S2"])], questions: [] })
+
+  assert.deepEqual(entries.map((entry) => [entry.outcome, entry.severityOk]), [["reported", true]]) // graded P1 there; S2 accepts P1–P2
+})
+
+test("blindRows renumbers the rows in the shuffled order and removes what tells where a row stood", () => {
+  const { rows } = parseReport(REPORT)
+  const picks = [0.9, 0.5, 0.4, 0.3, 0.2, 0.1] // reverses the order
+
+  const blind = blindRows(rows, () => picks.shift())
+
+  assert.deepEqual(blind.rows[0], { n: 1, location: "src/store.ts:158", claim: "Duplicate snapshot keeps the window open\nThe window stays open.\n**Fix:** close it." })
+  assert.deepEqual(Object.keys(blind.rows[5]), ["n", "location", "claim"])
+  assert.deepEqual([...blind.original], [[1, 6], [2, 5], [3, 4], [4, 3], [5, 2], [6, 1]])
+})
+
+test("labelErrors accepts a complete reply and names a missing, doubled or stray label and an id of the wrong kind", () => {
+  const report = { rows: [{ n: 1 }, { n: 2 }], questions: [{ n: 1 }] }
+  const entries = [{ id: "S1", kind: "seed" }, { id: "C1", kind: "control" }]
+  const reply = (rows, questions = [{ n: 1, ids: ["S1"] }]) => ({ rows, questions })
+
+  assert.deepEqual(labelErrors(reply([label(1, "hit", ["S1"]), label(2, "control", ["C1"])]), report, entries), [])
+  assert.deepEqual(labelErrors(reply([label(1, "other"), label(1, "other"), label(3, "other")]), report, entries),
+    ["row 1: 2 labels", "row 2: 0 labels", "row 3: not in the report"])
+  assert.deepEqual(labelErrors(reply([label(1, "hit", ["C1"]), label(2, "hit")]), report, entries), ["row 1: hit names C1", "row 2: hit with 0 ids"])
+  assert.deepEqual(labelErrors(reply([label(1, "refuted", ["S1"]), label(2, "control", ["S9"])]), report, entries),
+    ["row 1: refuted with 1 ids", "row 1: refuted names S1", "row 2: control names S9"])
+  assert.deepEqual(labelErrors(reply([label(1, "other"), label(2, "other")], [{ n: 1, ids: ["C1"] }]), report, entries), ["question 1: names C1"])
+  assert.deepEqual(labelErrors(reply([label(1, "other"), label(2, "other")], []), report, entries), ["question 1: 0 labels"])
+})
+
+test("patchBlobs lists the pre-change blob of each modified file and skips new files", () => {
+  const patch = "diff --git a/shop/a.txt b/shop/a.txt\nindex 5626abf..2bdf67a 100644\n--- a\ndiff --git a/shop/b.txt b/shop/b.txt\nnew file mode 100644\nindex 0000000..3e75765\ndiff --git a/web/c.txt b/web/c.txt\nindex 814f4a4..d00491f 100644\n"
+
+  assert.deepEqual(patchBlobs(patch), [["shop/a.txt", "5626abf"], ["web/c.txt", "814f4a4"]])
+  assert.deepEqual(patchBlobs(patch, "shop"), [["a.txt", "5626abf"]])
+})
+
+/** A repository whose 20-line file changes its last line in the second commit; a patch to line 1 applies to both. */
+function makeLongRepo(dir) {
+  mkdirSync(dir, { recursive: true })
+  git(dir, ["init", "-q"])
+  git(dir, ["config", "user.email", "t@example.com"])
+  git(dir, ["config", "user.name", "t"])
+  git(dir, ["config", "commit.gpgsign", "false"])
+  const lines = Array.from({ length: 20 }, (_, index) => `line ${index + 1}`)
+  const commit = (last, date) => {
+    writeFileSync(join(dir, "a.txt"), [...lines.slice(0, 19), last].join("\n") + "\n")
+    git(dir, ["add", "-A"])
+    git(dir, ["commit", "-qm", last], date)
+    return git(dir, ["rev-parse", "HEAD"])
+  }
+  const first = commit("line 20", "2026-11-20T10:00:00Z")
+  writeFileSync(join(dir, "a.txt"), ["LINE 1", ...lines.slice(1)].join("\n") + "\n")
+  const patch = git(dir, ["diff"]) + "\n"
+  git(dir, ["checkout", "-q", "a.txt"])
+  return { first, second: commit("last line, changed later", "2026-11-20T11:00:00Z"), patch }
+}
+
+test("addCase takes the commit the diff was made on, not a newer one it merely applies to", (t) => {
+  const { root, repo, corpus } = scene(t)
+  const { first, patch } = makeLongRepo(repo)
+  const archive = makeArchive(join(root, "arch"), { runId: "run-7", patch })
+
+  const dir = addCase({ archive, repo, corpus })
+
+  assert.deepEqual(JSON.parse(readFileSync(join(dir, "case.json"), "utf8")).base, { ".": first })
+})
+
+test("addCase ignores a commit made after the review ran", (t) => {
+  const { root, repo, corpus } = scene(t)
+  const { second } = makeRepo(repo)
+  writeFileSync(join(repo, "later.txt"), "x\n")
+  git(repo, ["add", "-A"])
+  git(repo, ["commit", "-qm", "after the review"], "2026-11-20T13:00:00Z")
+  const archive = makeArchive(join(root, "arch"), { runId: "run-8", patch: added("b.txt", "new") })
+
+  const dir = addCase({ archive, repo, corpus })
+
+  assert.deepEqual(JSON.parse(readFileSync(join(dir, "case.json"), "utf8")).base, { ".": second })
+})
+
+test("addCase looks on every branch for a PR review and only on HEAD otherwise", (t) => {
+  const { root, repo, corpus } = scene(t)
+  makeRepo(repo)
+  git(repo, ["checkout", "-q", "-b", "feature"])
+  writeFileSync(join(repo, "a.txt"), "feature\n")
+  git(repo, ["add", "-A"])
+  git(repo, ["commit", "-qm", "feature"], "2026-11-20T11:30:00Z")
+  const feature = git(repo, ["rev-parse", "HEAD"])
+  git(repo, ["checkout", "-q", "-"])
+  const patch = change("a.txt", "feature", "reviewed")
+
+  const dir = addCase({ archive: makeArchive(join(root, "arch-pr"), { runId: "run-9", mode: "PR", patch }), repo, corpus })
+
+  assert.deepEqual(JSON.parse(readFileSync(join(dir, "case.json"), "utf8")).base, { ".": feature })
+  assert.throws(() => addCase({ archive: makeArchive(join(root, "arch-wt"), { runId: "run-10", patch }), repo, corpus }), /applies to none/)
+})
+
+test("materialize keeps a tracked file that .gitignore matches, in the base and in the change", (t) => {
+  const { root, repo, corpus } = scene(t)
+  makeRepo(repo)
+  writeFileSync(join(repo, ".gitignore"), "*.gen\n")
+  writeFileSync(join(repo, "x.gen"), "old\n")
+  git(repo, ["add", "-A", "-f"])
+  git(repo, ["commit", "-qm", "generated"], "2026-11-20T11:30:00Z")
+  const archive = makeArchive(join(root, "arch"), { runId: "run-11", patch: change("x.gen", "old", "new") + added("y.gen", "made") })
+
+  const tree = materialize(addCase({ archive, repo, corpus }), join(root, "tree"))
+
+  assert.equal(git(tree, ["show", "HEAD:x.gen"]), "old")
+  assert.equal(git(tree, ["diff", "--cached", "--name-only"]), "x.gen\ny.gen")
+})
+
+test("compareRuns takes its seeds from the newest run, so a seed verified between runs is not lost", () => {
+  const newer = scored("2026-12-09T12:00:00Z", ["reported", "reported", "reported"])
+  newer.score.entries.push({ id: "M2", kind: "seed", origin: "missed", severity: "P2", outcome: "reported" })
+
+  const block = compareRuns([scored("2026-12-09T10:00:00Z", ["reported", "reported", "absent"]), newer])
+
+  assert.deepEqual(block.seeds.at(-1), { id: "M2", origin: "missed", severity: "P2", outcomes: ["absent", "reported"], reported: 1 })
 })

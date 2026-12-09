@@ -91,6 +91,39 @@ entries are scored. Entries use the shape of `test/fixtures/arch-review/answer-k
 (`files`, `match.mechanism`, `match.consequences`, `severity.accepted`), so the frozen scoring rules
 in `docs/design/arch-review-measurements.md` apply to them.
 
+### Running a review on a case
+
+```sh
+node evals/corpus/run.mjs <run id> --label baseline            # a full /consensus-review, in a temp repo
+node evals/corpus/run.mjs <run id> --label no-sceptic --args "sceptic=off"
+node evals/corpus/score.mjs ~/.local/share/consensus-review/runs/<run id>/<stamp>-<label>
+```
+
+`run.mjs` reviews the materialised case with a nested `claude -p --permission-mode auto` and this
+working tree as the plugin (`--plugin <dir>` for another version). It keeps the session stream, the
+final report and the run archive, and marks the run `valid` only when it reached its report with no
+permission denied. One run costs dollars and quota.
+
+`score.mjs` hands the report's rows to a fresh read-only model session together with the key and
+`scoring-rules.md`. The rows are renumbered in random order and stripped of their severity and of
+the text that says where they stood in the report. Each row becomes `hit` (states a seed),
+`control` (repeats a known false claim), `refuted` (the scorer shows from the code that the claim is
+false) or `other`. Most rows of a real review are `other`: the key holds only the known defects, so
+an unlisted finding counts neither way. Per seed the outcome is `reported` (under P0–P2), `parked`
+(only under Unconfirmed or Unverified), `question` or `absent`.
+
+`score.json` records the hash of `scoring-rules.md` and of the key entries it used. Scores under
+different hashes do not compare: after changing the rules or a key, score the runs again (scoring is
+cheap, the runs are kept).
+
+```sh
+node evals/corpus/summary.mjs [--case <regex>] [--label <regex>]   # runs side by side, per seed
+```
+
+The review session runs with your rights. Nothing stops it from reading the answer keys or earlier
+runs under `~/.local/share/consensus-review/`; the plugin has no reason to look there, and a run
+that did would show it in `session.jsonl`.
+
 ### What the numbers can and cannot say
 
 - Recall over `found` seeds is biased upward: the review found each of them once already. Use it to
