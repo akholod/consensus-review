@@ -2,6 +2,29 @@
 
 Full notes for each release: [GitHub releases](https://github.com/akholod/consensus-review/releases).
 
+## 0.15.1
+
+Two prompt rules that were measured before they shipped, and the instruments that measured them.
+
+- **Changed — a doubting vote names a check.** A `DISAGREE_CONCERN` from
+  the verifier or a refuter now starts its evidence with `Check:` and one
+  concrete check, naming a file or symbol, that would confirm the finding
+  if it is real. Measured on 9 real reviews: every new concern carried
+  it, votes did not shift, and no fixed finding was refuted or demoted.
+- **Changed — the architecture P2 bar.** No aesthetic rewrites, no
+  paradigm preference without a concrete cost in this repository, no
+  abstraction justified only by future use; a complexity finding names
+  the smaller replacement. An export, public endpoint or serialized
+  field is a live contract until evidence shows otherwise. No seed was
+  lost on either architecture fixture.
+- **Not shipped — a security-authority rule.** The current prompts
+  already avoid the fixture's false positives, so the rule was dropped
+  and the fixture kept as an instrument.
+- **Added — `evals/` (repository only, not in the package).** Field
+  metrics from what executors did with real reports, a corpus of real
+  reviewed changes with answer keys, and a runner, a blind scorer and a
+  run comparison for it. See `evals/README.md`.
+
 ## 0.15.0
 
 A review can be given the spec of the change without losing its independence, and the report carries less noise. The changes follow from a month of executor triage of real reports (46 reports, 2026-11-09 to 2026-12-07): what executors fixed, what they dropped and why.
