@@ -59,9 +59,32 @@ const allNew = (patch, prefix) => patch.split(/^(?=diff --git )/m)
   .filter((part) => part.startsWith(`diff --git a/${prefix}/`)).every((part) => /^new file mode /m.test(part))
 
 /**
+ * The pre-change blob of every file the patch modifies: `[[path, abbreviated blob id], …]`, from its
+ * `index <pre>..<post>` lines. With `prefix`, only the files under `prefix/`, with paths relative to it.
+ */
+export function patchBlobs(patch, prefix = null) {
+  const blobs = []
+  for (const part of patch.split(/^(?=diff --git )/m)) {
+    const path = part.match(/^diff --git a\/(\S+) b\//)?.[1], pre = part.match(/^index ([0-9a-f]+)\.\./m)?.[1]
+    if (!path || !pre || /^0+$/.test(pre) || /^rename from /m.test(part)) continue
+    if (prefix === null) blobs.push([path, pre])
+    else if (path.startsWith(`${prefix}/`)) blobs.push([path.slice(prefix.length + 1), pre])
+  }
+  return blobs
+}
+
+/** Whether `sha` holds exactly the pre-change content the patch was taken from. A patch can also apply, at an offset, to a commit it was not made on. */
+function sameBlobs(repo, sha, blobs) {
+  return blobs.every(([path, pre]) => {
+    try { return run(repo, "git", "rev-parse", `${sha}:${path}`).trim().startsWith(pre) } catch { return false }
+  })
+}
+
+/**
  * Builds a case from a run archive: `<corpus>/<runId>/{case.json, base.tar.gz, diff.patch, key.json}`.
- * The base is the newest commit before the archive's `createdAt` that the archived diff applies to
- * (of the 40 newest; on any branch for a PR review), or `base` when given. The case is refused when
+ * The base is the newest commit before the archive's `createdAt` that the archived diff was taken
+ * from: the diff applies and every file it modifies has the blob the diff names (of the 40 newest
+ * commits; on any branch for a PR review), or `base` when given. The case is refused when
  * the diff applies to none. A workspace review (several repositories under one folder) is flattened
  * into one tree with a folder per repository, each at its commit of that moment; a repository whose
  * files are all new in the diff starts empty. An existing `key.json` is kept: it may hold checked entries.
@@ -98,6 +121,7 @@ export function addCase({ archive, repo, corpus, rows = [], base = null }) {
         run(target, "tar", "-xf", tar)
         try {
           run(tree, "git", "apply", "--check", ...(workspace ? [`--include=${prefix}/*`] : []), join(dir, "diff.patch"))
+          if (!sameBlobs(from, sha, patchBlobs(patch, workspace ? prefix : null))) continue
           bases[prefix] = sha
           break
         } catch { /* try an older commit */ }
@@ -137,10 +161,11 @@ export function materialize(caseDir, dir) {
   run(dir, "git", "config", "user.email", "corpus@example.com")
   run(dir, "git", "config", "user.name", "corpus")
   run(dir, "git", "config", "commit.gpgsign", "false")
-  run(dir, "git", "add", "-A")
+  // -f: a tracked file that .gitignore matches is part of the base and of the change too.
+  run(dir, "git", "add", "-A", "-f")
   run(dir, "git", "commit", "-q", "--allow-empty", "-m", "base")
   run(dir, "git", "apply", join(caseDir, "diff.patch"))
-  run(dir, "git", "add", "-A")
+  run(dir, "git", "add", "-A", "-f")
   return dir
 }
 
@@ -160,35 +185,38 @@ export function keyErrors(key, hasFile) {
 }
 
 const SECTIONS = [
-  [/^## P0\b/, "P0"], [/^## P1\b/, "P1"], [/^## P2\b/, "P2"], [/^## Unconfirmed\b/, "unconfirmed"],
-  [/^## Unverified\b/, "unverified"], [/^## Open questions\b/, "questions"], [/^## Dropped\b/, "dropped"],
+  [/^## P0\b/, "P0"], [/^## P1\b/, "P1"], [/^## P2\b/, "P2"], [/^## Contradicts a recorded decision\b/, "decision"],
+  [/^## Unconfirmed\b/, "unconfirmed"], [/^## Unverified\b/, "unverified"], [/^## Open questions\b/, "questions"],
 ]
-const HEADING = /^### (?:(F\d+)\.? )?(.*?)\s+`([^`\s]+:[\d,\s-]+)`\s+\[([^\]]+)\]\s+\(([^)]*)\)(.*)$/
+const HEADING = /^### (?:(P[012]) )?(?:(F\d+)\.? )?(?:— )?(.*?)\s+`([^`\s]+:[\d,\s-]+)`\s+\[([^\]]+)\]\s+\(([^)]*)\)/
+const GROUPED = /^- .*×\d+ — /
 
 /**
  * The findings and open questions of a final /consensus-review report.
- * `rows`: one per `###` entry under P0, P1, P2, Unconfirmed and Unverified, as
- * `{n, id, section, severity, location, sources, claim}`; `severity` is the section for P0–P2 and null
- * for a parked entry, `claim` is the title and the entry's text. An entry without a `file:line` (a
- * group of minor remarks) keeps an empty location. `questions`: `{n, text}` per bullet of Open questions.
+ * `rows`: `{n, id, section, severity, location, sources, claim}`, one per `###` entry under P0, P1, P2,
+ * Contradicts a recorded decision, Unconfirmed and Unverified, and one per grouped line
+ * (`- <theme> ×N — …`) of a P section. `severity` is what the report grades the row at: the section
+ * for P0–P2, the severity in front of the title under Contradicts, null for a parked entry. `claim`
+ * is the title and the entry's text. `questions`: `{n, text}` per bullet of Open questions.
  */
 export function parseReport(markdown) {
   const rows = [], questions = []
   let section = null, row = null
+  const add = (fields) => { rows.push(row = { n: rows.length + 1, id: null, section, severity: /^P[012]$/.test(section) ? section : null, location: "", sources: [], ...fields }) }
   for (const line of markdown.split("\n")) {
     if (line.startsWith("## ")) {
       section = SECTIONS.find(([pattern]) => pattern.test(line))?.[1] || null
       row = null
-    } else if (line.startsWith("### ") && section && !["questions", "dropped"].includes(section)) {
+    } else if (!section) {
+      continue
+    } else if (section === "questions") {
+      if (/^\s*[-*] /.test(line)) questions.push({ n: questions.length + 1, text: line.replace(/^\s*[-*] /, "").trim() })
+    } else if (line.startsWith("### ")) {
       const match = line.match(HEADING)
-      row = {
-        n: rows.length + 1, id: match?.[1] || null, section, severity: /^P[012]$/.test(section) ? section : null,
-        location: match?.[3] || "", sources: match ? match[4].split("|").map((source) => source.trim()) : [],
-        claim: match ? match[2].trim() : line.slice(4).trim(),
-      }
-      rows.push(row)
-    } else if (section === "questions" && /^\s*[-*] /.test(line)) {
-      questions.push({ n: questions.length + 1, text: line.replace(/^\s*[-*] /, "").trim() })
+      if (!match) add({ claim: line.slice(4).trim() })
+      else add({ id: match[2] || null, ...(match[1] ? { severity: match[1] } : {}), location: match[4], sources: match[5].split("|").map((source) => source.trim()), claim: match[3].trim() })
+    } else if (/^P[012]$/.test(section) && GROUPED.test(line)) {
+      add({ id: line.match(/\[(F\d+)\]\s*$/)?.[1] || null, location: line.match(/`([^`\s]+)`/)?.[1] || "", claim: line.slice(2).trim() })
     } else if (row && line.trim()) {
       row.claim += `\n${line.trim()}`
     }
@@ -196,12 +224,30 @@ export function parseReport(markdown) {
   return { rows, questions }
 }
 
+/**
+ * The rows as the scorer sees them: in the given random order, renumbered in that order, without the
+ * severity, and without the text that tells where a row stood in the report (a `(P1 → unconfirmed)`
+ * marker, the sceptic voters' lines, a sentence that says the row is unconfirmed or unverified). Returns `{rows: [{n, location, claim}], original}`, where
+ * `original.get(n)` is the row's number in the report.
+ */
+export function blindRows(rows, random = Math.random) {
+  const order = rows.map((row) => [random(), row]).sort((a, b) => a[0] - b[0]).map(([, row]) => row)
+  const original = new Map()
+  const blind = order.map((row, index) => {
+    original.set(index + 1, row.n)
+    const claim = row.claim.split("\n").filter((line) => !/^- (verifier|codex|pi|claude[\w-]*|[\w-]*refuter):/i.test(line))
+      .join("\n").replace(/\s*\((?:[^()]*\s)?P[012] → [^()]*\)/g, "").replace(/[^.\n]*\b(unconfirmed|unverified)\b[^.\n]*[.:]?/gi, "")
+    return { n: index + 1, location: row.location, claim }
+  })
+  return { rows: blind, original }
+}
+
 const GRADED = ["P0", "P1", "P2"]
 
 /**
  * What a review did with each verified key entry, from the scorer's labels.
- * A seed is `reported` when a row under P0–P2 hits it, `parked` when only an Unconfirmed or Unverified
- * row does, `question` when only an open question states it, `absent` otherwise. `severityOk` says
+ * A seed is `reported` when a row the report grades P0–P2 hits it, `parked` when only an Unconfirmed
+ * or Unverified row does, `question` when only an open question states it, `absent` otherwise. `severityOk` says
  * whether a reporting row's severity is one the key accepts. Returns `{entries, totals}`: `totals`
  * counts seeds by origin and outcome, the controls that were reported again, and rows by label.
  */
@@ -211,7 +257,7 @@ export function tally(key, { rows, questions }, labels) {
   const hits = (id, kind) => rows.filter((row) => labelOf.get(row.n)?.label === kind && labelOf.get(row.n).ids?.includes(id))
   const entries = key.entries.filter((entry) => entry.status === "verified").map((entry) => {
     const found = hits(entry.id, entry.kind === "seed" ? "hit" : "control")
-    const graded = found.filter((row) => GRADED.includes(row.section))
+    const graded = found.filter((row) => GRADED.includes(row.severity))
     const asked = questions.some((question) => askedOf.get(question.n)?.includes(entry.id))
     const outcome = graded.length ? "reported" : found.length ? "parked" : asked && entry.kind === "seed" ? "question" : "absent"
     return {
@@ -228,10 +274,73 @@ export function tally(key, { rows, questions }, labels) {
   for (const row of rows) {
     const label = labelOf.get(row.n)?.label || "other"
     totals.rows[label]++
-    if (GRADED.includes(row.section)) {
+    if (GRADED.includes(row.severity)) {
       totals.gradedRows++
       if (label === "refuted") totals.gradedRefuted++
     }
   }
   return { entries, totals }
+}
+
+/**
+ * Several scored runs of one case under one label, side by side.
+ * `runs`: `[{run, score}]` (run.json and score.json). Only valid runs count. Returns
+ * `{case, label, runs, valid, costUsd, seconds, gradedRows, refuted, seeds, recall}`:
+ * - `costUsd`, `seconds`, `gradedRows`: the mean over valid runs; `refuted`: the total;
+ * - `seeds`: per key seed, `outcomes` (one per run, in run order) and `reported` (how many runs reported it);
+ * - `recall`: per origin, the mean share of seeds a run reported, `stable` (seeds reported in every
+ *   run), `never` (in none) and `total`.
+ * `rules` and `keys` list the distinct hashes the runs were scored under: more than one of either
+ * means the runs do not compare. Null when no run is valid.
+ */
+export function compareRuns(runs) {
+  const valid = runs.filter(({ run }) => run.valid).sort((a, b) => a.run.startedAt.localeCompare(b.run.startedAt))
+  if (!valid.length) return null
+  const mean = (numbers) => numbers.reduce((sum, value) => sum + value, 0) / numbers.length
+  const seeds = valid.at(-1).score.entries.filter((entry) => entry.kind === "seed").map(({ id, origin, severity }) => {
+    const outcomes = valid.map(({ score }) => score.entries.find((entry) => entry.id === id)?.outcome || "absent")
+    return { id, origin, severity, outcomes, reported: outcomes.filter((outcome) => outcome === "reported").length }
+  })
+  const recall = {}
+  for (const origin of ["found", "missed"]) {
+    const group = seeds.filter((seed) => seed.origin === origin)
+    if (!group.length) continue
+    recall[origin] = {
+      total: group.length, mean: mean(group.map((seed) => seed.reported / valid.length)),
+      stable: group.filter((seed) => seed.reported === valid.length).length, never: group.filter((seed) => seed.reported === 0).length,
+    }
+  }
+  return {
+    case: valid[0].run.case, label: valid[0].run.label, runs: runs.length, valid: valid.length,
+    costUsd: mean(valid.map(({ run }) => run.costUsd || 0)), seconds: mean(valid.map(({ run }) => run.seconds)),
+    gradedRows: mean(valid.map(({ score }) => score.totals.gradedRows)),
+    refuted: valid.reduce((sum, { score }) => sum + score.totals.gradedRefuted, 0),
+    controlsReported: valid.reduce((sum, { score }) => sum + score.totals.controlsReported, 0),
+    rules: [...new Set(valid.map(({ score }) => score.rules))], keys: [...new Set(valid.map(({ score }) => score.key))], seeds, recall,
+  }
+}
+
+/**
+ * What is wrong with a scorer's reply, as messages; empty when it can be tallied. Every row and every
+ * question needs exactly one label, a `hit` names seeds only, a `control` names controls only, and
+ * the other two labels name nothing.
+ */
+export function labelErrors(labels, { rows, questions }, entries) {
+  const errors = []
+  const kindOf = new Map(entries.map((entry) => [entry.id, entry.kind]))
+  for (const [name, expected, given] of [["row", rows, labels.rows || []], ["question", questions, labels.questions || []]]) {
+    const counts = new Map()
+    for (const label of given) counts.set(label.n, (counts.get(label.n) || 0) + 1)
+    for (const { n } of expected) if (counts.get(n) !== 1) errors.push(`${name} ${n}: ${counts.get(n) || 0} labels`)
+    for (const n of counts.keys()) if (!expected.some((item) => item.n === n)) errors.push(`${name} ${n}: not in the report`)
+  }
+  for (const label of labels.rows || []) {
+    const wanted = { hit: "seed", control: "control" }[label.label]
+    if (wanted ? !label.ids.length : label.ids.length) errors.push(`row ${label.n}: ${label.label} with ${label.ids.length} ids`)
+    for (const id of label.ids) if (kindOf.get(id) !== wanted) errors.push(`row ${label.n}: ${label.label} names ${id}`)
+  }
+  for (const label of labels.questions || []) {
+    for (const id of label.ids || []) if (kindOf.get(id) !== "seed") errors.push(`question ${label.n}: names ${id}`)
+  }
+  return errors
 }

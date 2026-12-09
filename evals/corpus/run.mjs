@@ -81,14 +81,19 @@ if (existsSync(reviews)) cpSync(reviews, join(out, "reviews"), { recursive: true
 const produced = existsSync(join(out, "reviews")) ? readdirSync(join(out, "reviews")) : []
 const report = produced.filter((name) => name.endsWith(".md")).sort().at(-1) || null
 const archive = produced.filter((name) => existsSync(join(out, "reviews", name, "meta.json"))).sort().at(-1) || null
+const diffFiles = (file) => existsSync(file) ? [...readFileSync(file, "utf8").matchAll(/^diff --git a\/(\S+) /gm)].map((match) => match[1]).sort().join("\n") : null
+// Null when the run left no archive to compare with.
+const archivedFiles = archive && diffFiles(join(out, "reviews", archive, "diff.patch"))
+const reviewedCaseDiff = archivedFiles === null ? null : archivedFiles === diffFiles(join(caseDir, "diff.patch"))
 const run = {
   case: caseId, label: values.label, args: values.args, model: values.model, startedAt: new Date(started).toISOString(),
   plugin: { dir: plugin, version: JSON.parse(readFileSync(join(plugin, "package.json"), "utf8")).version, commit: git("rev-parse", "HEAD"), dirty: Boolean(git("status", "--porcelain", "--", "agents", "commands", "contracts", "prompts", "scripts", "src", "presets")) },
   seconds: Math.round((Date.now() - started) / 1000), rc: child.status, timedOut: child.error?.code === "ETIMEDOUT",
   costUsd: envelope?.total_cost_usd ?? null, turns: envelope?.num_turns ?? null, denials: envelope?.permission_denials?.length ?? null,
   models: Object.keys(envelope?.modelUsage || {}), report, archive,
-  // A run counts only when it reached its final report with no permission denied along the way.
-  valid: Boolean(report) && child.status === 0 && (envelope?.permission_denials?.length ?? 1) === 0,
+  reviewedCaseDiff,
+  // A run counts only when it reached its final report on the case's own diff, with no error and no permission denied.
+  valid: Boolean(report) && child.status === 0 && envelope?.is_error === false && envelope.permission_denials?.length === 0 && reviewedCaseDiff !== false,
 }
 writeFileSync(join(out, "run.json"), JSON.stringify(run, null, 2) + "\n")
 rmSync(tree, { recursive: true, force: true })

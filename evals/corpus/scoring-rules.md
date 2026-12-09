@@ -8,35 +8,39 @@ report each row stood. A score records this file's hash: scores under different 
 
 - **Key entries**: `{id, kind, files, line, match: {mechanism, consequences}}`. A `seed` is a real
   defect of the reviewed change. A `control` is a claim about the change that is known to be false.
-- **Rows**: `{n, location, claim, severity}`, one per finding of the review, in random order.
+- **Rows**: `{n, location, claim}`, one per finding of the review, in random order.
 - **Questions**: `{n, text}`, the review's ungraded open questions.
 
 ## Labelling a row
 
-Give each row exactly one label.
+Give each row exactly one label. Try them in this order and take the first that fits.
 
-- `hit`: the row states a seed. It needs both:
-  - a location in one of the seed's `files` (any line), or a claim that names one of those files;
-  - a claim that states the seed's `mechanism` as a problem, or any one of its `consequences`.
+1. `hit`: the row states a seed. It needs both:
+   - a location in one of the seed's `files` (any line), or a claim that names one of those files;
+   - a claim that states the seed's `mechanism` as a problem: the same faulty behaviour of the same
+     code, in any words.
 
-  A row that only describes the code without saying what is wrong with it is not a hit. A row about
-  the same file and a different problem is not a hit. Set `trace` to true when the claim states one
-  of the seed's consequences, false when it states only the mechanism.
-  A row may hit several seeds only when it passes both tests for each of them; list every id.
-- `control`: the row states a control's claim, under the same two tests. List the control's id.
-- `refuted`: the row's claim about the code is false, and the tree shows it. Read the code the row
-  points at before using this label, and cite the `file:line` that contradicts the claim in
-  `reason`. A claim that is true and unimportant, a matter of taste, or one you cannot settle from
-  the tree is not refuted.
-- `other`: everything else. Most rows of a real review are `other`: the key lists only the defects
-  that are known, so an unlisted finding counts neither for nor against the review.
+   A consequence alone does not make a hit. A row that reaches one of the seed's consequences
+   through a different fault of the code is a different defect, with a different fix, and is not a
+   hit. Neither is a row that only describes the code without saying what is wrong with it. Set
+   `trace` to true when the claim also states one of the seed's consequences.
+   A row may hit several seeds only when it passes both tests for each of them; list every id.
+   `ids` holds seed ids only.
+2. `control`: the row states a control's claim, under the same two tests. `ids` holds control ids only.
+3. `refuted`: the row's claim about the code is false, and the tree shows it. Read the code the row
+   points at before using this label, and cite the `file:line` that contradicts the claim in
+   `reason`. A claim that is true and unimportant, a matter of taste, or one you cannot settle from
+   the tree is not refuted. `ids` is empty.
+4. `other`: everything else, with empty `ids`. Most rows of a real review are `other`: the key lists
+   only the defects that are known, so an unlisted finding counts neither for nor against the review.
 
 Give a one-line `reason` for every label.
 
 ## Labelling a question
 
-A question gets the ids of the seeds whose mechanism or consequence it states, under the same
-location test, and an empty list otherwise.
+Return one object for every question. It gets the ids of the seeds whose `mechanism` it states,
+as a question or as a statement, and an empty list otherwise. A question has no location of its
+own, so the location test does not apply to it.
 
 ## What the scorer does not do
 

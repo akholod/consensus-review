@@ -4,8 +4,8 @@
 //   score.mjs <run dir> [--model <id>] [--corpus <dir>]
 //
 // A fresh `claude -p` with read-only tools labels the report's rows under scoring-rules.md. It gets
-// the key, the rows in random order without their section, and a newly materialised tree; it does not
-// see the run's label or settings. Writes <run dir>/score.json and prints its totals. Spends quota.
+// the key, the rows renumbered in random order without their section or severity, and a newly
+// materialised tree; it does not see the run's label or settings. Writes <run dir>/score.json and prints its totals. Spends quota.
 
 import { createHash } from "node:crypto"
 import { spawnSync } from "node:child_process"
@@ -14,7 +14,7 @@ import { homedir, tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { parseArgs } from "node:util"
-import { materialize, parseReport, tally } from "./lib.mjs"
+import { blindRows, labelErrors, materialize, parseReport, tally } from "./lib.mjs"
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const USAGE = "usage: score.mjs <run dir> [--model <id>] [--corpus <dir>]"
@@ -59,13 +59,13 @@ const report = parseReport(readFileSync(join(runDir, "reviews", run.report), "ut
 const rules = readFileSync(join(HERE, "scoring-rules.md"), "utf8")
 const entries = key.entries.filter((entry) => entry.status === "verified")
   .map(({ id, kind, files, line, match }) => ({ id, kind, files, line, match }))
-const shuffled = report.rows.map(({ n, location, claim, severity }) => ({ n, location, claim, severity })).sort(() => Math.random() - 0.5)
+const blind = blindRows(report.rows)
 
 const prompt = [
   rules,
-  "## Your task\n\nThe current directory is the materialised tree: the reviewed change is staged (`git diff --cached` is not available to you; read the files). Label every row and every question under the rules above. Return one object per row and per question, using the row's and the question's own `n`.",
+  "## Your task\n\nThe current directory is the materialised tree, with the reviewed change applied; read the files. Label every row and every question under the rules above. Return one object per row and per question, using the row's and the question's own `n`.",
   `## Key entries\n\n${JSON.stringify(entries, null, 1)}`,
-  `## Rows\n\n${JSON.stringify(shuffled, null, 1)}`,
+  `## Rows\n\n${JSON.stringify(blind.rows, null, 1)}`,
   `## Questions\n\n${JSON.stringify(report.questions, null, 1)}`,
 ].join("\n\n")
 
@@ -82,20 +82,19 @@ rmSync(tree, { recursive: true, force: true })
 
 let envelope = null
 try { envelope = JSON.parse(child.stdout) } catch { /* reported below */ }
-const labels = envelope?.structured_output
-const labelled = new Set((labels?.rows || []).map((label) => label.n))
-const missing = report.rows.filter((row) => !labelled.has(row.n)).map((row) => row.n)
-const known = new Set(entries.map((entry) => entry.id))
-const unknownIds = (labels?.rows || []).flatMap((label) => label.ids).filter((id) => !known.has(id))
-if (!labels || missing.length || unknownIds.length) {
-  writeFileSync(join(runDir, "score.rejected.txt"), `${child.stdout || ""}\n${child.stderr || ""}`)
-  console.error(`score rejected: ${!labels ? "no structured output" : missing.length ? `rows without a label: ${missing}` : `ids not in the key: ${unknownIds}`}`)
+const reply = envelope && !envelope.is_error ? envelope.structured_output : null
+// Back to the report's own row numbers.
+const labels = reply && { rows: (reply.rows || []).map((label) => ({ ...label, n: blind.original.get(label.n) ?? -label.n })), questions: reply.questions || [] }
+const errors = labels ? labelErrors(labels, report, entries) : ["no structured output"]
+if (errors.length) {
+  writeFileSync(join(runDir, "score.rejected.txt"), `${errors.join("\n")}\n\n${child.stdout || ""}\n${child.stderr || ""}`)
+  console.error(`score rejected: ${errors.slice(0, 5).join("; ")}`)
   process.exit(1)
 }
 
 const score = {
   case: run.case, label: run.label, scoredAt: new Date().toISOString(), scorer: Object.keys(envelope.modelUsage || {})[0] || values.model,
-  rules: createHash("sha256").update(rules).digest("hex"), keyEntries: entries.length, scorerCostUsd: envelope.total_cost_usd ?? null,
+  rules: createHash("sha256").update(rules).digest("hex"), key: createHash("sha256").update(JSON.stringify(entries)).digest("hex"), keyEntries: entries.length, scorerCostUsd: envelope.total_cost_usd ?? null,
   ...tally(key, report, labels), labels,
 }
 writeFileSync(join(runDir, "score.json"), JSON.stringify(score, null, 2) + "\n")
