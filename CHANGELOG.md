@@ -2,6 +2,33 @@
 
 Full notes for each release: [GitHub releases](https://github.com/akholod/consensus-review/releases).
 
+## 0.15.2
+
+The impact reviewer looks at what happens when calls overlap, repeat or stop halfway, and reports what it traced instead of asking about it.
+
+- **Changed — the impact reviewer traces order, repetition and
+  interruption.** For changed code that writes shared state or calls
+  out of the process it answers four questions from the code: two calls
+  overlap or arrive in the other order, the call is repeated, it stops
+  halfway, the other side never answers. Before, this was half a line
+  among the edge cases.
+- **Changed — another party's behaviour is a precondition, not a
+  doubt.** A failure traced through this repository's code that needs a
+  client, a proxy or another service to behave a certain way is a
+  finding with a `Holds when:` line, after the reviewer has looked for
+  that party's contract in the repository. A rare precondition lowers
+  the severity. Before, such findings went to Open Questions, where
+  executors act on about one in five.
+- **Measured on real changes** (`evals/corpus`, tuned on two cases,
+  checked once on two held-out ones): a retry race reported in 3 of 4
+  runs against 0 of 7; an outbound call with no timeout in 3 of 4
+  against 0 of 2; held out, one of three missed defects reported, none
+  lost, no finding refuted. Whether it adds noise is not established:
+  one held-out case had 16 P0–P2 findings against 10, in a single run.
+- **Fixed — `evals/corpus` scores a run from its archive** (repository
+  only). Rows parsed from the report's text went missing when the
+  arbiter laid P2 out as a numbered list.
+
 ## 0.15.1
 
 Two prompt rules that were measured before they shipped, and the instruments that measured them.

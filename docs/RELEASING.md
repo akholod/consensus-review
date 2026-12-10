@@ -34,6 +34,7 @@ Record each release's result here.
 | 2026-11-15 | 0.14.2 | 2.1.325 | green — all 6 checks passed |
 | 2026-12-08 | 0.15.0 | 2.1.339 | green — all 6 checks passed |
 | 2026-12-09 | 0.15.1 | 2.1.340 | green — all 6 checks passed |
+| 2026-12-10 | 0.15.2 | 2.1.341 | green — all 6 checks passed |
 
 ## 2026-08-19 — why the probe changed
 
