@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { addCase, blindRows, compareRuns, diffPrefixes, draftKey, keyErrors, labelErrors, materialize, parseReport, patchBlobs, tally } from "../../evals/corpus/lib.mjs"
+import { addCase, archiveRows, blindRows, compareRuns, diffPrefixes, draftKey, keyErrors, labelErrors, materialize, parseReport, patchBlobs, reportTotals, tally } from "../../evals/corpus/lib.mjs"
 
 const finding = (id, over = {}) => ({
   id, title: `title ${id}`, file: `src/${id}.js`, line: "10-12", dimension: "impact", failure_scenario: `scenario ${id}`, ...over,
@@ -463,4 +463,66 @@ test("compareRuns takes its seeds from the newest run, so a seed verified betwee
   const block = compareRuns([scored("2026-12-09T10:00:00Z", ["reported", "reported", "absent"]), newer])
 
   assert.deepEqual(block.seeds.at(-1), { id: "M2", origin: "missed", severity: "P2", outcomes: ["absent", "reported"], reported: 1 })
+})
+
+const SYNTHESIS = [
+  { id: "F1", severity: "P1", source: ["claude", "codex"], file: "src/a.ts", line: "10-12", title: "Title one", rationale: "Why one.", failure_scenario: "Scenario one.", suggested_fix: "Do this." },
+  { id: "F2", severity: "P1", source: "codex", file: "src/b.ts", line: 5, title: "Title two" },
+  { id: "F3", severity: "P1", source: ["claude"], file: "src/c.ts", line: "7", title: "Title three" },
+  { id: "F4", severity: "P2", source: ["claude"], file: "src/d.ts", title: "Title four" },
+  { id: "F5", severity: "P1", source: ["claude"], file: "src/e.ts", line: "1", title: "Refuted and not listed" },
+  { id: "F6", severity: "P2", source: ["claude"], file: "src/f.ts", line: "2", title: "Only mentioned, under Unconfirmed" },
+  { id: "F11", severity: "P2", source: ["claude"], file: "src/h.ts", line: "4", title: "Named only in a question" },
+  { id: "F10", severity: "P2", source: ["claude"], file: "src/g.ts", line: "3", title: "Title ten" },
+]
+const LAID_OUT = [
+  "Totals: P0=0 P1=1 P2=4",
+  "## P1",
+  "### F1 — Title one  `src/a.ts:10-12`  [claude|codex]  (impact/correctness)",
+  "It is close to F3, which was lowered; see also F4. F60 is unrelated.",
+  "## P2",
+  "1. **F3 — Title three.** `src/c.ts:7` [claude] (tests). Lowered from P1.",
+  "   - a detail",
+  "- Scope ×1 — `src/d.ts`: grouped. (confidence: low) [F4]",
+  "- Naming ×1 — `src/g.ts:3`: grouped. (confidence: low) [F10]",
+  "## Unconfirmed (single-source)",
+  "### F2 — Title two (P1 → unconfirmed)  `src/b.ts:5`  [codex]  (impact/correctness)",
+  "The same doubt parked F6.",
+  "## Open questions (ungraded)",
+  "- impact: is F11 real?",
+  "## Dropped / Downgraded (sceptic)",
+  "- F5 P1 → dropped: refuted with a quote",
+].join("\n")
+
+test("archiveRows takes the findings from the archive and their place from the report, whatever its layout", () => {
+  const sceptic = { F5: { decision: "refuted" }, F2: { decision: "unconfirmed" } }
+
+  const { rows, questions } = archiveRows(SYNTHESIS, LAID_OUT, sceptic, ["impact: a question", "tests: another"])
+
+  assert.deepEqual(rows.map((row) => [row.n, row.id, row.section, row.severity, row.location]), [
+    [1, "F1", "P1", "P1", "src/a.ts:10-12"],
+    [2, "F2", "unconfirmed", null, "src/b.ts:5"],
+    [3, "F3", "P2", "P2", "src/c.ts:7"], // listed under P2, although P1 in the archive and mentioned in F1's text
+    [4, "F4", "P2", "P2", "src/d.ts"], // its grouped line ends with the id; the mention under P1 does not move it
+    [5, "F6", "unconfirmed", null, "src/f.ts:2"], // no entry of its own: the section that mentions it, and F60 is another id
+    [6, "F11", "P2", "P2", "src/h.ts:4"], // a question is not a place: its archive severity stands
+    [7, "F10", "P2", "P2", "src/g.ts:3"], // F1 does not match inside F10
+  ])
+  assert.deepEqual(rows[0].sources, ["claude", "codex"])
+  assert.equal(rows[0].claim, "Title one\nWhy one.\nScenario one.\nFix: Do this.")
+  assert.deepEqual(rows[1].sources, ["codex"])
+  assert.deepEqual(questions, [{ n: 1, text: "impact: a question" }, { n: 2, text: "tests: another" }])
+})
+
+test("archiveRows falls back to the sceptic's decision for a finding the report does not show", () => {
+  const findings = [{ id: "F7", severity: "P1", source: ["codex"], file: "x.ts", line: "1", title: "t" }]
+
+  assert.deepEqual(archiveRows(findings, "## P1\n", { F7: { decision: "unconfirmed" } }).rows.map((row) => [row.section, row.severity]), [["unconfirmed", null]])
+  assert.deepEqual(archiveRows(findings, "## P1\n", { F7: { decision: "refuted" } }).rows, [])
+  assert.deepEqual(archiveRows(findings, "## P1\n", { F7: { decision: "confirmed" } }).rows.map((row) => row.section), ["P1"])
+})
+
+test("reportTotals reads the report's own count of findings", () => {
+  assert.deepEqual(reportTotals(LAID_OUT), { P0: 0, P1: 1, P2: 4 })
+  assert.equal(reportTotals("# no totals here"), null)
 })

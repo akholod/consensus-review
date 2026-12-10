@@ -225,6 +225,52 @@ export function parseReport(markdown) {
 }
 
 /**
+ * The rows and questions of a run from its archive, which is structured, with the final report used
+ * only to see where each finding ended up. The arbiter lays the report out differently from run to
+ * run (headings, numbered lists, grouped lines), so parsing its text alone loses rows.
+ * `findings`: `findings/synthesis.json`; `sceptic`: `perFinding` of `decisions/sceptic.decision.json`
+ * (may be empty); `questions`: `findings/questions.json`.
+ * A finding's section is the report section that lists its id (an entry that starts with the id wins
+ * over a mention in another entry's text). An id the report does not show falls back to the sceptic's
+ * decision. A refuted finding the report does not list is not a row. Returns the shape of `parseReport`.
+ */
+export function archiveRows(findings, markdown, sceptic = {}, questions = []) {
+  const sections = new Map()
+  let current = null
+  for (const line of markdown.split("\n")) {
+    if (line.startsWith("## ")) current = SECTIONS.find(([pattern]) => pattern.test(line))?.[1] || null
+    else if (current && current !== "questions") sections.set(current, [...(sections.get(current) || []), line])
+  }
+  const sectionOf = (id) => {
+    const starts = new RegExp(`^\\s*(#{3}\\s*|\\d+\\.\\s*|[-*]\\s*)?(\\*\\*)?\\[?(P[012]\\s+)?${id}\\b`), tail = new RegExp(`\\[[^\\]]*\\b${id}\\b[^\\]]*\\]\\s*$`)
+    const mentions = new RegExp(`\\b${id}\\b`)
+    for (const test of [(line) => starts.test(line) || tail.test(line), (line) => mentions.test(line)]) {
+      for (const [name, lines] of sections) if (lines.some(test)) return name
+    }
+    return null
+  }
+  const rows = []
+  for (const finding of findings) {
+    const decision = sceptic[finding.id]?.decision
+    const section = sectionOf(finding.id) || (decision === "refuted" ? null : decision === "unconfirmed" ? "unconfirmed" : finding.severity)
+    if (!section) continue
+    rows.push({
+      n: rows.length + 1, id: finding.id, section,
+      severity: /^P[012]$/.test(section) ? section : section === "decision" ? finding.severity : null,
+      location: finding.file ? `${finding.file}${finding.line ? `:${finding.line}` : ""}` : "", sources: [].concat(finding.source || []),
+      claim: [finding.title, finding.rationale, finding.failure_scenario, finding.suggested_fix && `Fix: ${finding.suggested_fix}`].filter(Boolean).join("\n"),
+    })
+  }
+  return { rows, questions: questions.map((text, index) => ({ n: index + 1, text })) }
+}
+
+/** `{P0, P1, P2}` from a report's `Totals:` line, or null when it has none. */
+export function reportTotals(markdown) {
+  const match = markdown.match(/^Totals: P0=(\d+) P1=(\d+) P2=(\d+)/m)
+  return match && { P0: Number(match[1]), P1: Number(match[2]), P2: Number(match[3]) }
+}
+
+/**
  * The rows as the scorer sees them: in the given random order, renumbered in that order, without the
  * severity, and without the text that tells where a row stood in the report (a `(P1 → unconfirmed)`
  * marker, the sceptic voters' lines, a sentence that says the row is unconfirmed or unverified). Returns `{rows: [{n, location, claim}], original}`, where

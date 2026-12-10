@@ -9,12 +9,12 @@
 
 import { createHash } from "node:crypto"
 import { spawnSync } from "node:child_process"
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { parseArgs } from "node:util"
-import { blindRows, labelErrors, materialize, parseReport, tally } from "./lib.mjs"
+import { archiveRows, blindRows, labelErrors, materialize, parseReport, reportTotals, tally } from "./lib.mjs"
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const USAGE = "usage: score.mjs <run dir> [--model <id>] [--corpus <dir>]"
@@ -55,7 +55,16 @@ if (!run.report) {
 }
 const caseDir = join(values.corpus, run.case)
 const key = JSON.parse(readFileSync(join(caseDir, "key.json"), "utf8"))
-const report = parseReport(readFileSync(join(runDir, "reviews", run.report), "utf8"))
+const markdown = readFileSync(join(runDir, "reviews", run.report), "utf8")
+// The run archive is structured; the report's text is the fallback for a run that left none.
+const archive = run.archive && join(runDir, "reviews", run.archive)
+const json = (file, fallback) => existsSync(join(archive, file)) ? JSON.parse(readFileSync(join(archive, file), "utf8")) : fallback
+const fromArchive = Boolean(archive) && existsSync(join(archive, "findings/synthesis.json"))
+const report = fromArchive
+  ? archiveRows(json("findings/synthesis.json").findings || [], markdown, json("decisions/sceptic.decision.json", {}).perFinding || {}, json("findings/questions.json", {}).questions || [])
+  : parseReport(markdown)
+const stated = reportTotals(markdown)
+const totalsMatch = stated && ["P0", "P1", "P2"].every((severity) => report.rows.filter((row) => row.severity === severity).length === stated[severity])
 const rules = readFileSync(join(HERE, "scoring-rules.md"), "utf8")
 const entries = key.entries.filter((entry) => entry.status === "verified")
   .map(({ id, kind, files, line, match }) => ({ id, kind, files, line, match }))
@@ -94,8 +103,9 @@ if (errors.length) {
 
 const score = {
   case: run.case, label: run.label, scoredAt: new Date().toISOString(), scorer: Object.keys(envelope.modelUsage || {})[0] || values.model,
+  rowsFrom: fromArchive ? "archive" : "report", totalsMatch,
   rules: createHash("sha256").update(rules).digest("hex"), key: createHash("sha256").update(JSON.stringify(entries)).digest("hex"), keyEntries: entries.length, scorerCostUsd: envelope.total_cost_usd ?? null,
   ...tally(key, report, labels), labels,
 }
 writeFileSync(join(runDir, "score.json"), JSON.stringify(score, null, 2) + "\n")
-console.log(JSON.stringify({ case: score.case, label: score.label, valid: run.valid, costUsd: run.costUsd, scorerCostUsd: score.scorerCostUsd, totals: score.totals }, null, 2))
+console.log(JSON.stringify({ case: score.case, label: score.label, valid: run.valid, rowsFrom: score.rowsFrom, totalsMatch, costUsd: run.costUsd, scorerCostUsd: score.scorerCostUsd, totals: score.totals }, null, 2))
