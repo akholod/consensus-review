@@ -10,7 +10,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { run as runClaude } from "../../src/loop-review/adapter.mjs"
 import { PASS_STATE_OK } from "../../src/loop-review/schema.mjs"
-import { classifyClaudeResult, classifyCodexResult, laneCommand, parsePiModels } from "./lanes.mjs"
+import { classifyClaudeResult, classifyCodexResult, codexProfile, laneCommand, parsePiModels } from "./lanes.mjs"
 
 /** A tiny real defect. Probing with a genuine review task rather than a canned answer matters:
  *  asking for a fabricated empty result is what CLI 2.1.235 started refusing, and correctly. */
@@ -96,7 +96,7 @@ export function probeCodex({ root, repo, timeoutSeconds = 180 }) {
     ].join(" ")
 
     // The lane's own argv, so the doctor probes exactly the command the review runs.
-    const cmd = laneCommand("codex", { repo, schema, out, brief })
+    const cmd = laneCommand("codex", { repo, schema, out, profile: codexProfile(), brief })
     const proc = spawnSync(cmd.bin, cmd.args,
       { cwd: cmd.cwd, encoding: "utf8", timeout: timeoutSeconds * 1000, stdio: ["ignore", "pipe", "pipe"] }
     )

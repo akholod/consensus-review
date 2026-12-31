@@ -21,7 +21,7 @@ import { basename, dirname, join } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import { parseArgs } from "node:util"
 import {
-  CLAUDE_CLI_MODEL, classifyClaudeResult, classifyCodexResult, classifyPiResult, decideRetry, decideReview,
+  CLAUDE_CLI_MODEL, classifyClaudeResult, classifyCodexResult, classifyPiResult, codexProfile, decideRetry, decideReview,
   decideSceptic, helperError, killGrace, laneCommand, laneStatus, parseVotes,
   selectConsultants, validIds, validRefuterEntry, validStatus,
 } from "./lib/lanes.mjs"
@@ -155,7 +155,7 @@ async function runLane(lane, v, { onSpawned }) {
   let result
   for (let n = 1, seconds = T; n <= 2; n++) {
     const file = `${name}.a${n}`
-    const cmd = laneCommand(lane, { repo: v.repo, wd, schema, out: join(wd, `${file}.json`), model: v.model, brief })
+    const cmd = laneCommand(lane, { repo: v.repo, wd, schema, out: join(wd, `${file}.json`), model: v.model, profile: codexProfile(), brief })
     const startedAt = new Date().toISOString()
     result = await attempt({ lane, wd, file, cmd, seconds, grace, requireKey, schema, onSpawned })
     const record = { n, startedAt, status: result.status, reason: result.reason ?? null, rc: result.rc, seconds: result.seconds }
@@ -180,7 +180,7 @@ async function runLane(lane, v, { onSpawned }) {
     ? { model: result.model ?? null, provider: result.provider ?? null }
     : lane === "claude-cli"
       ? { model: result.model ?? v.model ?? CLAUDE_CLI_MODEL, schema }
-      : { model: v.model ?? null, schema }
+      : { model: v.model ?? null, profile: codexProfile(), schema }
   return finish({ ...laneStatus(attempts), attempts, ...meta })
 }
 

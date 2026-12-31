@@ -24,7 +24,7 @@ import { fileURLToPath } from "node:url"
 import { dirname, join } from "node:path"
 import { lint } from "./lint-prompts.mjs"
 import { listPiModels, probeClaude, probeClaudeCli, probeCodex, toolVersion } from "./lib/probe.mjs"
-import { selectConsultants } from "./lib/lanes.mjs"
+import { codexProfile, selectConsultants } from "./lib/lanes.mjs"
 import { instructionMatches, sourceRoots } from "../src/loop-review/context.mjs"
 import { loadSources } from "./lenses.mjs"
 import { SETTINGS, listProfiles } from "./settings.mjs"
@@ -346,7 +346,7 @@ export function diagnose({ root = SELF, repo = process.cwd(), offline = false, c
     } else {
       const probe = probeCodex({ root: ROOT, repo: REPO })
       add("live", "codex schema", probe.ok ? "ok" : "fail",
-        probe.ok ? `accepted the findings schema (${probe.findings} finding(s) on the probe diff)` : probe.reason,
+        `${probe.ok ? `accepted the findings schema (${probe.findings} finding(s) on the probe diff)` : probe.reason}${codexProfile() ? ` [profile ${codexProfile()}]` : ""}`,
         probe.ok ? "" : "the codex lane will be reported `failed` and its findings lost — a config bug, not a clean review")
     }
 

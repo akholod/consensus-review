@@ -201,6 +201,27 @@ test("every attempt records startedAt; codex status records model (null when uns
   }
 })
 
+test("CONSENSUS_REVIEW_CODEX_PROFILE reaches codex as --profile and the status records it; unset → no flag, null", async () => {
+  const ws = workspace()
+  try {
+    await launch(ws, runArgs(ws, "codex"), { env: { CONSENSUS_REVIEW_CODEX_PROFILE: "review" } })
+    const argv = JSON.parse(readFileSync(join(ws.dir, "codex.1.argv"), "utf8"))
+    assert.equal(argv[argv.indexOf("--profile") + 1], "review")
+    assert.equal(status(ws).profile, "review")
+  } finally {
+    ws.cleanup()
+  }
+  const ws2 = workspace()
+  try {
+    await launch(ws2, runArgs(ws2, "codex"), { env: { CONSENSUS_REVIEW_CODEX_PROFILE: "" } })
+    const argv = JSON.parse(readFileSync(join(ws2.dir, "codex.1.argv"), "utf8"))
+    assert.ok(!argv.includes("--profile"))
+    assert.equal(status(ws2).profile, null)
+  } finally {
+    ws2.cleanup()
+  }
+})
+
 test("2: invalid_json_schema → failed: <reason>, exactly one launch", async () => {
   const ws = workspace()
   try {

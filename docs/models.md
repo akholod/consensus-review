@@ -20,7 +20,7 @@ without one too. `/consensus-review:doctor` prints what each agent runs on.
 | `plan-reviewer`          | `opus`                    | `high`     | `/consensus-review:plan-review`: checks a document against the code       |
 | `finding-verifier`       | `opus`                    | `high`     | see below                                                                 |
 | `spec-reader`            | `sonnet`                  | default    | only with `spec=`: digests a plan and matches findings to its decisions; not a `models=` role |
-| codex consultant         | codex's configured model  | codex's    | the plugin passes no `--model`                                            |
+| codex consultant         | codex's configured model  | codex's    | no `--model`; `CONSENSUS_REVIEW_CODEX_PROFILE` picks a codex profile      |
 | pi consultant or extra   | picked by role, or `pi-model=<model>` | pi's | see [How pi picks its model](#how-pi-picks-its-model)                  |
 | claude-cli consultant    | `sonnet`                  | CLI default | a separate `claude -p`; same family as the panel                       |
 | `/loop-review` passes    | `sonnet`, or `--model=<m>` | CLI default | every pass and the verification use the same model                     |
@@ -65,7 +65,8 @@ A consultant is only worth its cost if it is a different model from the
 ones already on the panel. Three reviews by one model are one opinion.
 
 - **codex** runs on OpenAI's models, so it is different by default. Its
-  model is set in codex's own config, not here.
+  model is set in codex's own config, not here: the base config, or the codex
+  profile named by `CONSENSUS_REVIEW_CODEX_PROFILE`.
 - **pi** is pinned to a model of another family, chosen by role (below).
   Pick your own with `pi-model=<model>`. The report prints pi's
   resolved `provider/model` and flags a same-family collision.
@@ -119,7 +120,11 @@ independent source and never votes.
 - **Arbiter**: `/model` in your session.
 - **`/loop-review`**: `--model=<m>`, for example `--model=opus`.
 - **pi**: `pi-model=<model>`; see above.
-- **codex**: codex's own configuration.
+- **codex**: codex's own configuration. To give reviews their own model and
+  effort, put them in a codex profile, `$CODEX_HOME/<name>.config.toml`, and
+  export `CONSENSUS_REVIEW_CODEX_PROFILE=<name>`. Every codex lane and the
+  doctor's codex probe then run `codex exec --profile <name>`, and the lane's
+  status records `profile`. Unset or empty: no `--profile`.
 - **The agents, for one run**: `models=<role:model,…>` and
   `effort=<role:effort,…>`, as a flag or in a profile.
 - **The agents, by default**: their model and effort are in the frontmatter of

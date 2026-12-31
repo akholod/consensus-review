@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import {
-  CLAUDE_CLI_MODEL, allExternalDown, classifyClaudeResult, classifyCodexResult, classifyPiResult, decideRetry,
+  CLAUDE_CLI_MODEL, allExternalDown, codexProfile, classifyClaudeResult, classifyCodexResult, classifyPiResult, decideRetry,
   decideReview, decideSceptic, family, helperError, killGrace, laneCommand, laneStatus, parsePiModels, parsePiOutput,
   parseVotes, pickPiModel, renderSceptic, selectConsultants, selectRefuters, tallyVotes, validIds, validRefuterEntry, validStatus,
 } from "../../scripts/lib/lanes.mjs"
@@ -261,6 +261,20 @@ test("laneCommand keeps the read-only flags exactly", () => {
   assert.deepEqual(pi.args, ["-p", "--mode", "json", "--tools", "read,grep,find,ls", "--no-mcp", "--no-extensions", "--no-session",
     "--no-skills", "--no-prompt-templates", "--no-context-files", "--no-approve", "--model", "x/y", "B"])
   assert.throws(() => laneCommand("bash", opts))
+})
+
+test("laneCommand codex: a profile is passed as --profile before the brief; pi ignores it", () => {
+  const opts = { repo: "/r", schema: "/s.json", out: "/o.json", brief: "B", profile: "review" }
+  assert.deepEqual(laneCommand("codex", opts).args,
+    ["exec", "-s", "read-only", "-C", "/r", "--skip-git-repo-check", "--output-schema", "/s.json", "-o", "/o.json",
+      "--profile", "review", "B"])
+  assert.ok(!laneCommand("pi", opts).args.includes("--profile"))
+})
+
+test("codexProfile: CONSENSUS_REVIEW_CODEX_PROFILE names the profile; unset or empty means none", () => {
+  assert.equal(codexProfile({ CONSENSUS_REVIEW_CODEX_PROFILE: "review" }), "review")
+  assert.equal(codexProfile({ CONSENSUS_REVIEW_CODEX_PROFILE: "" }), null)
+  assert.equal(codexProfile({}), null)
 })
 
 const CITE = { file: "a.js", line: "12", quote: "if (GUARD) return" }

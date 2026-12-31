@@ -220,11 +220,16 @@ export const CLAUDE_CLI_MODEL = "sonnet"
 export const SESSION_ENV = /^(CLAUDECODE|CLAUDE_CODE_(SESSION_ID|ENTRYPOINT|MESSAGING_SOCKET\w*))$/
 const scrubbedEnv = () => Object.fromEntries(Object.entries(process.env).filter(([key]) => !SESSION_ENV.test(key)))
 
+/** Names a codex profile (`codex exec --profile`, i.e. $CODEX_HOME/<name>.config.toml) for every
+ *  codex lane and the doctor's codex probe. Unset or empty: codex's base config, as before. */
+export const CODEX_PROFILE_ENV = "CONSENSUS_REVIEW_CODEX_PROFILE"
+export const codexProfile = (env = process.env) => env[CODEX_PROFILE_ENV] || null
+
 /** pi's isolation flags; `run-lane select` lists models with `--no-extensions` too, so the catalog matches a run. */
 const PI_ISOLATION = ["--no-extensions", "--no-session", "--no-skills", "--no-prompt-templates", "--no-context-files", "--no-approve"]
 
 /** The exact read-only command for a lane. Changing these flags changes the read-only promise. */
-export function laneCommand(lane, { repo, wd, schema, out, model, brief }) {
+export function laneCommand(lane, { repo, wd, schema, out, model, profile, brief }) {
   const withModel = model ? ["--model", model] : []
   if (lane === "claude-cli") {
     // No write tool exists at all (--tools), no MCP, no hooks or settings from the reviewed repo
@@ -244,7 +249,7 @@ export function laneCommand(lane, { repo, wd, schema, out, model, brief }) {
     return {
       bin: "codex",
       args: ["exec", "-s", "read-only", "-C", repo, "--skip-git-repo-check",
-        "--output-schema", schema, "-o", out, ...withModel, brief],
+        "--output-schema", schema, "-o", out, ...(profile ? ["--profile", profile] : []), ...withModel, brief],
       cwd: repo,
     }
   }
