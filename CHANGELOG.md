@@ -2,6 +2,27 @@
 
 Full notes for each release: [GitHub releases](https://github.com/akholod/consensus-review/releases).
 
+## 0.16.0
+
+`/plan-review` checks a plan against its code or stops and asks; it no longer reviews the text alone on its own.
+
+- **Changed — `/plan-review` never skips the code in silence.** Run
+  from a folder that holds repositories but is not one, it reviewed the
+  text alone, and only a header line said so. It now checks the plan
+  against every repository in that folder. With no code found it asks
+  before any reviewer starts, and a headless run stops: pass
+  `repo=none` there to keep the old behaviour.
+- **Added — `repo=<path>|none` for `/plan-review`**: where the code is,
+  or `none` to review the text alone. Such a report opens with a
+  warning. A flag only, so a profile cannot turn the check off.
+- **Changed — a repository git refuses to read** (e.g. dubious
+  ownership) stops `/plan-review` with git's message, instead of
+  passing for a missing one.
+- **Added — `CONSENSUS_REVIEW_CODEX_PROFILE`** names a codex profile
+  for reviews, so they can have their own model and effort. Every codex
+  lane and the doctor's codex probe use it, and the lane's status
+  records it. Unset, nothing changes.
+
 ## 0.15.2
 
 The impact reviewer looks at what happens when calls overlap, repeat or stop halfway, and reports what it traced instead of asking about it.
