@@ -1102,6 +1102,8 @@ Measured configuration (round 3, RD, E2E): `agents/test-reviewer.md` `3044a4e594
 
 T3's reason in `test/fixtures/plan-review/seeded-testability-plan.key.md` said the threshold had no number; the fixture's criterion line has none, but the rule two lines below gives "at or above 5000", so the real gap is the "over" vs "at or above" contradiction. The reason was corrected (new sha256 `c86d91c2433d6c120f5a0c1352bb0ede05ca35c72c5ceed3b433495f70f5c385`, was `856ed93c…`). PR is report-only and was not re-scored; its T3 hit stands under either wording.
 
+Later the key's run command alone changed: `/plan-review` no longer goes doc-only by itself, so it now passes `repo=none` (sha256 `af395b9f…`). The seeds and reasons are as measured.
+
 ### RD validity
 
 RD-old-1b is valid under protocol amendment 7 of the plan (own-session spill file), not under the original wording of the rule. Gate 2 is reported "under the amended validity rule".

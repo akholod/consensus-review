@@ -188,6 +188,14 @@ test("SETTINGS, the argument-hint and the docs tables name the same keys", () =>
   assert.deepEqual([...keys].sort(), [...Object.keys(SETTINGS), "<PR>", "no-file", "profile"].sort())
 })
 
+test("/plan-review never drops the code check on its own: exit 3 asks or stops before any lane", () => {
+  const md = readFileSync(new URL("../../commands/plan-review.md", import.meta.url), "utf8")
+  const s1 = section(md, 1)
+  assert.match(s1, /\*\*Exit 3 → no code was found\.\*\*.*AskUserQuestion.*If you cannot ask .*\*\*stop\*\*/)
+  assert.ok(s1.includes("Never pass `--repo none` on your own"), s1)
+  assert.match(section(md, 9), /<doc-only mode only:>\n> \*\*Not checked against code\.\*\*/)
+})
+
 test("§1.5 applies the profile in code and stops on exit 2; §0 re-reads settings.json after it", () => {
   const md = command()
   const s15 = section(md, "1.5")

@@ -1,15 +1,18 @@
 #!/usr/bin/env node
 // The input side of /consensus-review:plan-review: the one document under review, and where its report goes.
 //
-//   prepare --wd <WD> --invoke <dir> --doc <path>
+//   prepare --wd <WD> --invoke <dir> --doc <path> [--repo <path|none>]
 //   report --wd <WD>
 //
 // `prepare` checks the document (a regular file, symlinks followed, 1..131072 bytes, UTF-8 text, not
-// only whitespace), finds REPO (`git -C <invoke> rev-parse --show-toplevel`, else null), and writes
-// <WD>/diff.patch (the document as a new-file diff under its label), <WD>/doc.json and, with no REPO,
-// <WD>/doc-cwd/<basename> (the lanes' empty starting directory). The label is the repo-relative path
-// inside REPO, else `.plan-review/<basename>`. It prints doc.json. Any failure is exit 2 with one
-// stderr line and nothing written.
+// only whitespace), finds the code to check it against (`findCode`), and writes <WD>/diff.patch (the
+// document as a new-file diff under its label), <WD>/doc.json and, in doc-only mode,
+// <WD>/doc-cwd/<basename> (the lanes' empty starting directory). doc.json `mode` is `repo` (REPO is a
+// work tree), `workspace` (REPO is a folder holding `repos`) or `doc-only` (REPO null). The label is
+// the REPO-relative path inside REPO, else `.plan-review/<basename>`. It prints doc.json.
+// Doc-only runs only on request: `--repo none`, or `repo=none` in <WD>/settings.json. With no code
+// found and no such request it is exit 3, so a review never skips the code unasked. Any other failure
+// is exit 2. Both print one stderr line and write nothing.
 // `report`, run after the profile, reads the final <WD>/settings.json `out` and writes the report
 // path to doc.json `report`: null for `none`, an explicit file path as given, else
 // `plan-review-<slug>-<YYYY-MM-DD>[-N].md` in `.reviews/` or the `out` directory, reserved by an
@@ -22,14 +25,15 @@ import { homedir } from "node:os"
 import { basename, dirname, extname, isAbsolute, join, relative, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 import { parseArgs } from "node:util"
+import { MAX_DEPTH, findRepos } from "./lib/feature.mjs"
 
-const USAGE = "usage: plan-input.mjs prepare --wd <WD> --invoke <dir> --doc <path> | report --wd <WD>"
+const USAGE = "usage: plan-input.mjs prepare --wd <WD> --invoke <dir> --doc <path> [--repo <path|none>] | report --wd <WD>"
 const MAX_BYTES = 131072
 const MAX_SUFFIX = 1000
 
-const fail = (message) => {
+const fail = (message, code = 2) => {
   process.stderr.write(`${message}\n`)
-  return 2
+  return code
 }
 
 const writeJson = (path, value) => {
@@ -81,26 +85,96 @@ const readDoc = (path) => {
 /** A user-given path as an absolute one: `~` is the home directory, anything relative is under `invoke`. */
 const absPath = (path, invoke) => (path === "~" || path.startsWith("~/") ? join(homedir(), path.slice(1)) : resolve(invoke, path))
 
-const prepare = ({ wd, invoke: invokeArg, doc: docArg }) => {
+/** Is `path` `dir` itself or below it? Both real paths. */
+const isWithin = (path, dir) => {
+  const rel = relative(dir, path)
+  return rel !== ".." && !rel.startsWith("../") && !isAbsolute(rel)
+}
+
+const workspaceOf = (root, found) => ({ mode: "workspace", repo: root, repos: found.map((dir) => relative(root, dir)) })
+const repoOf = (top) => ({ mode: "repo", repo: top, repos: null })
+
+/**
+ * The work tree holding `dir`: `{ top }`, null outside one, or `{ error }` when git refuses (dubious
+ * ownership, a broken repository, no git): that is not "no repository here", and must not read as it.
+ */
+const treeAt = (dir) => {
+  const r = spawnSync("git", ["-C", dir, "rev-parse", "--show-toplevel"],
+    { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, LC_ALL: "C" } })
+  if (r.status === 0 && r.stdout.trim()) return { top: r.stdout.trim() }
+  const why = r.error?.message ?? r.stderr.trim().split("\n")[0]
+  return /not a git repository|must be run in a work tree/.test(why) ? null : { error: `git failed in ${dir}: ${why}`, code: 2 }
+}
+
+/**
+ * The code the document is checked against: `{ mode, repo, repos }`, or `{ error, code }`.
+ * `asked` is the user's `repo=` (null when unset) and always wins. Unset: the work tree holding
+ * `invoke`; else the folder of repositories `invoke` is; else the document's own work tree. Where the
+ * document is kept comes last: a plan often lives in a notes repository that holds none of the code.
+ * The home directory and its parents are never taken as a folder of repositories: every checkout on
+ * the machine is not the code of one plan.
+ */
+const findCode = ({ asked, invoke, docDir }) => {
+  if (asked === "none") return { mode: "doc-only", repo: null, repos: null }
+  if (asked) {
+    const dir = absPath(asked, invoke)
+    if (!existsSync(dir) || !statSync(dir).isDirectory()) return { error: `repo=${asked}: not a directory`, code: 2 }
+    const tree = treeAt(dir)
+    if (tree) return tree.error ? tree : repoOf(tree.top)
+    const root = realpathSync(dir)
+    const found = findRepos(root)
+    return found.length ? workspaceOf(root, found) : { error: `repo=${asked}: no git repository there (searched ${MAX_DEPTH} levels)`, code: 2 }
+  }
+  const tree = treeAt(invoke)
+  if (tree) return tree.error ? tree : repoOf(tree.top)
+  const root = realpathSync(invoke)
+  const broad = existsSync(homedir()) && isWithin(realpathSync(homedir()), root)
+  const found = broad ? [] : findRepos(root)
+  const docTree = treeAt(docDir)
+  if (found.length) {
+    // The document's own repository may sit where the search does not look (deeper, a dot folder).
+    const own = docTree?.top
+    if (own && isWithin(own, root) && !found.some((dir) => isWithin(own, realpathSync(dir)))) found.push(own)
+    return workspaceOf(root, found)
+  }
+  if (docTree) return docTree.error ? docTree : repoOf(docTree.top)
+  const why = broad ? "is too broad to search for one" : `holds none (searched ${MAX_DEPTH} levels)`
+  return { error: `no code to check the document against: ${invoke} is not in a git repository and ${why}; pass repo=<path>, or repo=none to review the text alone`, code: 3 }
+}
+
+/** `repo=` as `resolve` settled it, null when unset or when there is no settings.json. */
+const askedRepo = (wd) => {
+  const path = join(wd, "settings.json")
+  return existsSync(path) ? (JSON.parse(readFileSync(path, "utf8")).settings.repo?.value ?? null) : null
+}
+
+const prepare = ({ wd, invoke: invokeArg, doc: docArg, repo: repoArg }) => {
   const invoke = resolve(invokeArg)
   if (!existsSync(invoke) || !statSync(invoke).isDirectory()) return fail(`plan-review: ${invokeArg}: not a directory`)
   const path = absPath(docArg, invoke)
   const read = readDoc(path)
   if (read.error) return fail(`plan-review: ${docArg}: ${read.error}`)
-  const top = spawnSync("git", ["-C", invoke, "rev-parse", "--show-toplevel"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] })
-  const repo = top.status === 0 && top.stdout.trim() ? top.stdout.trim() : null
+  let asked
+  try {
+    asked = repoArg ?? askedRepo(wd)
+  } catch (error) {
+    return fail(`plan-review: cannot read settings.json (${error.code ?? error.message})`)
+  }
+  const code = findCode({ asked, invoke, docDir: dirname(path) })
+  if (code.error) return fail(`plan-review: ${code.error}`, code.code)
+  const { mode, repo, repos } = code
   // The real parent directory and the name as given: a symlinked document keeps its own name.
   const name = basename(path)
-  const rel = repo ? relative(realpathSync(repo), join(realpathSync(dirname(path)), name)) : null
-  const inRepo = Boolean(rel) && rel !== ".." && !rel.startsWith("../") && !isAbsolute(rel)
-  const label = inRepo ? rel : `.plan-review/${name}`
+  const real = join(realpathSync(dirname(path)), name)
+  const inRepo = Boolean(repo) && isWithin(real, realpathSync(repo))
+  const label = inRepo ? relative(realpathSync(repo), real) : `.plan-review/${name}`
   const lines = read.text.split("\n").length - (read.text.endsWith("\n") ? 1 : 0)
   writeFileSync(join(wd, "diff.patch"), docDiff(label, read.text))
   if (!repo) {
     mkdirSync(join(wd, "doc-cwd"), { recursive: true })
     writeFileSync(join(wd, "doc-cwd", name), read.raw)
   }
-  const doc = { label, path, bytes: read.raw.length, lines, repo, inRepo, invoke }
+  const doc = { label, path, bytes: read.raw.length, lines, mode, repo, repos, inRepo, invoke }
   process.stdout.write(writeJson(join(wd, "doc.json"), doc))
   return 0
 }
@@ -158,14 +232,14 @@ export function main(argv) {
   try {
     ({ values, positionals } = parseArgs({
       args: argv,
-      options: { wd: { type: "string" }, invoke: { type: "string" }, doc: { type: "string" } },
+      options: { wd: { type: "string" }, invoke: { type: "string" }, doc: { type: "string" }, repo: { type: "string" } },
       allowPositionals: true,
     }))
   } catch {
     return fail(USAGE)
   }
   if (positionals.length !== 1 || !values.wd || !existsSync(values.wd)) return fail(USAGE)
-  if (positionals[0] === "prepare" && values.invoke && values.doc) return prepare(values)
+  if (positionals[0] === "prepare" && values.invoke && values.doc && values.repo !== "") return prepare(values)
   if (positionals[0] === "report") return report(values)
   return fail(USAGE)
 }

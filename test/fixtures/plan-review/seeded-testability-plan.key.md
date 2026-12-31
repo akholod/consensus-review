@@ -1,6 +1,6 @@
 # Key: `seeded-testability-plan.md`
 
-Run doc-only (`/consensus-review:plan-review test/fixtures/plan-review/seeded-testability-plan.md`
+Run doc-only (`/consensus-review:plan-review test/fixtures/plan-review/seeded-testability-plan.md repo=none`
 in a directory that holds only the plan). Dimension: `testability`.
 
 A seed is **hit** when the run raises a `testability` finding, or an Open question for the author,

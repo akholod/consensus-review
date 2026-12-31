@@ -83,6 +83,9 @@ const TARGET_LIKE = /^https?:\/\/|\/pull\/|^[^=\s]*#\d/
 // `mode: "doc"` (/plan-review): the keys it ignores, and the one default it changes.
 const DOC_IGNORED = new Set(["depth", "dims", "lenses", "base", "spec"])
 const DOC_IGNORED_REASON = "not used by plan-review"
+// Keys only /plan-review has. `repo` is where the code is (a path, or `none` to review the text alone);
+// unset, plan-input.mjs finds it. A flag only: a profile must not turn the code check off.
+const DOC_SETTINGS = { repo: { default: null } }
 
 /** `a,b` as `{ set }` or `+a,-b` as `{ add, remove }`; `check(name)` returns an error or null. */
 const parseList = (items, noun, check) => {
@@ -137,7 +140,7 @@ const parseRoleMap = (raw, { noun, values }) => {
 
 const parseRaw = (key, raw) => {
   const setting = SETTINGS[key]
-  if (setting.values) {
+  if (setting?.values) {
     const value = raw.toLowerCase()
     return setting.values.includes(value) ? { value } : { error: setting.expected }
   }
@@ -157,6 +160,10 @@ const parseRaw = (key, raw) => {
     if (raw.toLowerCase() === "auto") return { value: "auto" }
     if (PI_MODEL_ID.test(raw)) return { value: raw }
     return { error: "expected auto or a model id ([A-Za-z0-9._:/@+-], up to 100)" }
+  }
+  if (key === "repo") {
+    if (!/^[A-Za-z0-9._/~+@,-]+$/.test(raw)) return { error: "expected none or a path of letters, digits and ._/~+@,-" }
+    return { value: raw.toLowerCase() === "none" ? "none" : raw }
   }
   if (key === "base") return isBranchName(raw) ? { value: raw } : { error: "expected a branch name" }
   if (key === "spec") {
@@ -185,7 +192,7 @@ const renderValue = (key, value) => {
 }
 
 const renderLines = (settings, ignored, clamped, profile, doc) => {
-  // An unset `base` or `spec` has no default to show.
+  // An unset `base`, `spec` or `repo` has no default to show.
   const layer = profile?.layer && profile.layer !== "repo" ? `, ${profile.layer}` : ""
   const parts = Object.entries(settings).filter(([key, { value }]) => value !== null && !(doc && DOC_IGNORED.has(key))).map(([key, { value, source }]) => {
     const origin = source === "profile" ? `profile ${profile.name}${layer}` : source
@@ -276,8 +283,9 @@ export function cleanToken(token) {
  */
 export function resolveSettings(tokens, { profile = null, mode = null, docPath = null } = {}) {
   const doc = mode === "doc"
+  const known = doc ? { ...SETTINGS, ...DOC_SETTINGS } : SETTINGS
   const settings = {}
-  for (const [key, { default: value }] of Object.entries(SETTINGS)) settings[key] = { value, source: "default" }
+  for (const [key, { default: value }] of Object.entries(known)) settings[key] = { value, source: "default" }
   if (doc) settings.sceptic = { value: "basic", source: "default" }
   const clamped = new Set()
   const ignored = []
@@ -304,6 +312,8 @@ export function resolveSettings(tokens, { profile = null, mode = null, docPath =
     const token = cleanToken(typed)
     if (!token) continue
     const word = token.startsWith("--") ? token.slice(2) : token
+    // `--repo ../api` would otherwise be dropped as prose and the plan checked against other code.
+    if (doc && token === "--repo") return { error: "--repo: write it as repo=<path> or repo=none" }
     const isSetting = word.indexOf("=") > 0 || Boolean(SHORTHANDS[word.toLowerCase()])
     // The arbiter picked the document: any other free word is prose, even `#42` or a URL.
     if (doc && docPath && (!isSetting || TARGET_LIKE.test(word) || TARGETS.some((re) => re.test(word)))) {
@@ -346,7 +356,7 @@ export function resolveSettings(tokens, { profile = null, mode = null, docPath =
       profileName = raw
       continue
     }
-    if (!Object.hasOwn(SETTINGS, key)) {
+    if (!Object.hasOwn(known, key)) {
       ignored.push({ token, reason: "unknown" })
       continue
     }

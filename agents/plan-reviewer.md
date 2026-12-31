@@ -26,7 +26,7 @@ disallowedTools: Write, Edit
     You receive:
     - the path to `diff.patch` — the document presented as a new file. It is **not code to review**: its new side is the document, line by line;
     - the document label (the path the diff uses, e.g. `docs/p.md` or `.plan-review/<basename>`);
-    - `REPO` (the repository the document is about), or `none` (doc-only mode);
+    - `REPO` (the repository the document is about), or `none` (doc-only mode). It may be a folder of several repositories, then listed: check each claim in the repository it is about, and start every code path with that repository's directory (`api/src/x.ts:12`);
     - `CODE_GRAPH` (`codegraph`, `graphify` or none);
     - the output language (`lang`, default English).
   </Inputs>

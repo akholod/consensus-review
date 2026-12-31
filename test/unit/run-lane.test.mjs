@@ -983,7 +983,7 @@ test("L5: doc-only, a lane runs from <WD>/doc-cwd, which holds only the document
     const invoke = join(ws.dir, "invoke")
     mkdirSync(invoke)
     writeFileSync(join(invoke, "plan.md"), "step one reads the plan\n")
-    const prepared = planInput("prepare", "--wd", ws.dir, "--invoke", invoke, "--doc", "plan.md")
+    const prepared = planInput("prepare", "--wd", ws.dir, "--invoke", invoke, "--doc", "plan.md", "--repo", "none")
     assert.equal(prepared.status, 0, prepared.stderr)
     const docCwd = join(ws.dir, "doc-cwd")
     assert.deepEqual(readdirSync(docCwd), ["plan.md"])

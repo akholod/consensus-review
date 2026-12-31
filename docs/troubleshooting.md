@@ -99,6 +99,11 @@ is `FAIL`.
 - **`report output — directory is not writable`** (`WARN`): use
   `no-file`, or `out=<path>` somewhere writable.
 
+- **`plan-review: no code to check the document against`**: `/plan-review`
+  ran outside a git repository, and neither that folder nor the document
+  led to one. Pass `repo=<path>`, or `repo=none` to review the text
+  alone.
+
 ## profiles
 
 The doctor lists each profile in `.consensus-review/profiles/` with its

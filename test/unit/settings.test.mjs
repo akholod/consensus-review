@@ -1223,7 +1223,7 @@ const doc = (tokens, options = {}) => resolveSettings(tokens, { mode: "doc", ...
 test("S1: a path is the doc target, sceptic defaults to basic, nothing is ignored", () => {
   const r = doc(["docs/p.md"])
   assert.deepEqual(r.target, { kind: "doc", ref: "docs/p.md" })
-  assert.deepEqual(r.settings, { ...DEFAULTS, sceptic: { value: "basic", source: "default" } })
+  assert.deepEqual(r.settings, { ...DEFAULTS, sceptic: { value: "basic", source: "default" }, repo: { value: null, source: "default" } })
   assert.deepEqual(r.ignored, [])
   assert.match(r.lines.settings, /^Settings: sceptic=basic \(default\) \| /)
 })
@@ -1231,6 +1231,33 @@ test("S1: a path is the doc target, sceptic defaults to basic, nothing is ignore
 test("S1d: the doc-mode Settings line leaves out the keys plan-review does not use", () => {
   assert.equal(doc(["docs/p.md"]).lines.settings,
     "Settings: sceptic=basic (default) | lang=en (default) | out=default (default) | archive=on (default) | consultant=auto (default) | extra=off (default) | pi-model=auto (default) | timeout=900 (default) | models=agent (default) | effort=agent (default)")
+})
+
+// repo= (docs/plan-review.md, "Which code it is checked against"): this command's own flag.
+test("S13: repo= is kept as typed and shown on the Settings line; none is none in any case", () => {
+  const r = doc(["docs/p.md", "repo=../Shop-API"])
+  assert.deepEqual(r.settings.repo, { value: "../Shop-API", source: "flag" })
+  assert.ok(r.lines.settings.endsWith(" | repo=../Shop-API (flag)"), r.lines.settings)
+  assert.equal(doc(["docs/p.md", "repo=NONE"]).settings.repo.value, "none")
+})
+
+test("S14: an unusable repo= stops", () => {
+  assert.deepEqual(doc(["docs/p.md", "repo="]), { error: "repo=: expected none or a path of letters, digits and ._/~+@,-" })
+  assert.deepEqual(doc(["docs/p.md", "repo=$(x)"]), { error: "repo=$(x): expected none or a path of letters, digits and ._/~+@,-" })
+})
+
+test("S14b: --repo <path> stops with the right form, also when the arbiter picked the document; prose does not", () => {
+  const error = { error: "--repo: write it as repo=<path> or repo=none" }
+  assert.deepEqual(doc(["docs/p.md", "--repo", "../api"]), error)
+  assert.deepEqual(doc(["docs/p.md", "--repo", "../api"], { docPath: "docs/p.md" }), error)
+  assert.equal(doc(["the", "plan", "for", "this", "repo"], { docPath: "/abs/p.md" }).settings.repo.value, null)
+})
+
+test("S15: a profile cannot turn the code check off, and /consensus-review does not know repo=", () => {
+  assert.deepEqual(doc(["docs/p.md"], { profile: { name: "x", values: { repo: "none" } } }), { error: "profile x: unknown key repo" })
+  const r = resolveSettings(["repo=none"])
+  assert.deepEqual(r.ignored, [{ token: "repo=none", reason: "unknown" }])
+  assert.deepEqual(r.settings, DEFAULTS)
 })
 
 test("S1b: notes#2.md is a path, not a malformed PR target", () => {
